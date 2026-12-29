@@ -2,16 +2,56 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Iconic flat monochrome macOS app icon for keasy (ZERO gradients):
-// - Pure black squircle matching T3 Code's silhouette & hairline border
-// - Single bold geometric white key angled diagonally at 45°
-// - Crisp flat white dot in the top-right corner
+// Flat high-contrast macOS app icon for keasy (ZERO gradients) with personality:
+// - Pure black squircle with subtle dot-matrix grid
+// - Bold flat white diagonal key with crisp flat yellow-orange (#FCC224) offset layer
+// - Crisp flat pure white dot in the top-right corner
 
 let size: CGFloat = 1024
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let iconsetDir = root.appendingPathComponent("build/AppIcon.iconset")
 let icnsURL = root.appendingPathComponent("Resources/AppIcon.icns")
 let previewURL = root.appendingPathComponent("build/icon_preview.png")
+
+func buildKeyPath(headCenterX: CGFloat = -162) -> (CGMutablePath, CGFloat, CGFloat) {
+    let headRadius: CGFloat = 144
+    let holeRadius: CGFloat = 58
+    let shaftWidth: CGFloat = 78
+    let shaftStartX: CGFloat = headCenterX + headRadius - 30
+    let shaftEndX: CGFloat = 282
+
+    let keyShape = CGMutablePath()
+    keyShape.addEllipse(in: CGRect(
+        x: headCenterX - headRadius,
+        y: -headRadius,
+        width: headRadius * 2,
+        height: headRadius * 2
+    ))
+    keyShape.addRoundedRect(
+        in: CGRect(x: shaftStartX, y: -shaftWidth / 2, width: shaftEndX - shaftStartX, height: shaftWidth),
+        cornerWidth: 20,
+        cornerHeight: 20
+    )
+
+    let toothW: CGFloat = 66
+    let tooth1X: CGFloat = 112
+    let tooth1H: CGFloat = 118
+    keyShape.addRoundedRect(
+        in: CGRect(x: tooth1X, y: -tooth1H, width: toothW, height: tooth1H + shaftWidth / 2 - 2),
+        cornerWidth: 20,
+        cornerHeight: 20
+    )
+
+    let tooth2X: CGFloat = shaftEndX - toothW
+    let tooth2H: CGFloat = 148
+    keyShape.addRoundedRect(
+        in: CGRect(x: tooth2X, y: -tooth2H, width: toothW, height: tooth2H + shaftWidth / 2),
+        cornerWidth: 20,
+        cornerHeight: 20
+    )
+
+    return (keyShape, headCenterX, holeRadius)
+}
 
 func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     let s = CGFloat(pixelSize)
@@ -36,20 +76,19 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     cg.clear(CGRect(x: 0, y: 0, width: s, height: s))
     cg.scaleBy(x: s / size, y: s / size)
 
-    // macOS squircle matching T3 Code silhouette (pure flat black, zero gradients)
     let cardRect = CGRect(x: 96, y: 96, width: 832, height: 832)
     let cornerRadius: CGFloat = 190
     let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
 
-    // Soft outer app-icon drop shadow (macOS standard silhouette shadow)
+    // macOS standard outer silhouette drop shadow
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -18), blur: 32, color: NSColor(white: 0, alpha: 0.40).cgColor)
+    cg.setShadow(offset: CGSize(width: 0, height: -18), blur: 32, color: NSColor(white: 0, alpha: 0.42).cgColor)
     cg.addPath(cardPath)
     cg.setFillColor(NSColor.black.cgColor)
     cg.fillPath()
     cg.restoreGState()
 
-    // Clip to pure black squircle
+    // Clip to pure black squircle (ZERO gradients)
     cg.saveGState()
     cg.addPath(cardPath)
     cg.clip()
@@ -57,56 +96,32 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     cg.setFillColor(NSColor.black.cgColor)
     cg.fill(cardRect)
 
-    // Single bold geometric key centered in canvas, angled -45° (head upper-left, blade lower-right)
+    // Subtle flat developer dot-matrix grid for texture & personality
+    cg.setFillColor(NSColor(white: 1.0, alpha: 0.085).cgColor)
+    let spacing: CGFloat = 64
+    let dotSize: CGFloat = 7
+    var y: CGFloat = cardRect.minY + 48
+    while y < cardRect.maxY - 24 {
+        var x: CGFloat = cardRect.minX + 48
+        while x < cardRect.maxX - 24 {
+            cg.fillEllipse(in: CGRect(x: x - dotSize / 2, y: y - dotSize / 2, width: dotSize, height: dotSize))
+            x += spacing
+        }
+        y += spacing
+    }
+
+    // Crisp warm yellow-orange accent matching keasy's in-app CTA (#FCC224)
+    let accent = NSColor(red: 0.99, green: 0.76, blue: 0.14, alpha: 1.0).cgColor
+
+    let (keyShape, headCenterX, holeRadius) = buildKeyPath()
+
+    // 1. Flat yellow-orange offset print shadow behind the key (zero gradient, instant flavour!)
     cg.saveGState()
-    cg.translateBy(x: 522, y: 516)
+    cg.translateBy(x: 526 - 24, y: 526 - 24)
     cg.rotate(by: -CGFloat.pi / 4.0)
-
-    let headRadius: CGFloat = 148
-    let holeRadius: CGFloat = 62
-    let headCenterX: CGFloat = -168
-    let shaftWidth: CGFloat = 80
-    let shaftStartX: CGFloat = headCenterX + headRadius - 32
-    let shaftEndX: CGFloat = 286
-
-    let keyShape = CGMutablePath()
-    // Solid head circle
-    keyShape.addEllipse(in: CGRect(
-        x: headCenterX - headRadius,
-        y: -headRadius,
-        width: headRadius * 2,
-        height: headRadius * 2
-    ))
-    // Bold shaft with clean rounded outer-top corner flush with outer tooth
-    keyShape.addRoundedRect(
-        in: CGRect(x: shaftStartX, y: -shaftWidth / 2, width: shaftEndX - shaftStartX, height: shaftWidth),
-        cornerWidth: 22,
-        cornerHeight: 22
-    )
-    // Inner tooth
-    let toothW: CGFloat = 68
-    let tooth1X: CGFloat = 114
-    let tooth1H: CGFloat = 118
-    keyShape.addRoundedRect(
-        in: CGRect(x: tooth1X, y: -tooth1H, width: toothW, height: tooth1H + shaftWidth / 2 - 2),
-        cornerWidth: 22,
-        cornerHeight: 22
-    )
-    // Outer tooth flush with shaftEndX (114+68... 218+68 = 286)
-    let tooth2X: CGFloat = shaftEndX - toothW
-    let tooth2H: CGFloat = 148
-    keyShape.addRoundedRect(
-        in: CGRect(x: tooth2X, y: -tooth2H, width: toothW, height: tooth2H + shaftWidth / 2),
-        cornerWidth: 22,
-        cornerHeight: 22
-    )
-
-    // Solid flat white fill (non-zero winding so overlapping shapes fuse seamlessly)
     cg.addPath(keyShape)
-    cg.setFillColor(NSColor.white.cgColor)
+    cg.setFillColor(accent)
     cg.fillPath(using: .winding)
-
-    // Clean punched keyhole inside head
     cg.setFillColor(NSColor.black.cgColor)
     cg.fillEllipse(in: CGRect(
         x: headCenterX - holeRadius,
@@ -114,19 +129,40 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
         width: holeRadius * 2,
         height: holeRadius * 2
     ))
+    cg.restoreGState()
 
+    // 2. Thin black separation cut so the white key pops razor-clean over the accent layer
+    cg.saveGState()
+    cg.translateBy(x: 526, y: 526)
+    cg.rotate(by: -CGFloat.pi / 4.0)
+    cg.addPath(keyShape)
+    cg.setStrokeColor(NSColor.black.cgColor)
+    cg.setLineWidth(14)
+    cg.setLineJoin(.round)
+    cg.strokePath()
+
+    // 3. Primary bold flat pure white key
+    cg.addPath(keyShape)
+    cg.setFillColor(NSColor.white.cgColor)
+    cg.fillPath(using: .winding)
+
+    // Crisp black keyhole
+    cg.setFillColor(NSColor.black.cgColor)
+    cg.fillEllipse(in: CGRect(
+        x: headCenterX - holeRadius,
+        y: -holeRadius,
+        width: holeRadius * 2,
+        height: holeRadius * 2
+    ))
     cg.restoreGState()
 
     // Crisp flat pure white dot in top-right corner
-    cg.saveGState()
-    let dotRect = CGRect(x: 752, y: 752, width: 58, height: 58)
     cg.setFillColor(NSColor.white.cgColor)
-    cg.fillEllipse(in: dotRect)
-    cg.restoreGState()
+    cg.fillEllipse(in: CGRect(x: 748, y: 748, width: 58, height: 58))
 
-    // Hairline glass border around pure black squircle (matching T3 Code)
+    // Hairline subtle border matching T3 Code
     cg.addPath(cardPath)
-    cg.setStrokeColor(NSColor(white: 1.0, alpha: 0.14).cgColor)
+    cg.setStrokeColor(NSColor(white: 1.0, alpha: 0.16).cgColor)
     cg.setLineWidth(3.0)
     cg.strokePath()
 
