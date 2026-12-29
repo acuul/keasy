@@ -40,9 +40,11 @@ swiftc \
   "$ROOT/Sources/Models.swift" \
   "$ROOT/Sources/EnvParser.swift" \
   "$ROOT/Sources/KeyRequestStore.swift" \
+  "$ROOT/Sources/MarkdownStore.swift" \
   "$ROOT/Sources/AgentIntegrations.swift" \
   "$ROOT/Sources/ProjectDetector.swift" \
   "$ROOT/Sources/GuidePanelController.swift" \
+  "$ROOT/Sources/MarkdownEditorView.swift" \
   "$ROOT/Sources/PopoverViewController.swift" \
   "$ROOT/Sources/KeasyApp.swift"
 

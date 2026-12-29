@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var popover: NSPopover?
     private let detector = ProjectDetector()
     private let requestStore = KeyRequestStore()
+    private let markdownStore = MarkdownStore()
     private lazy var guidePanel = GuidePanelController(detector: detector)
     private var popoverVC: PopoverViewController?
     private var lastSupportedApp: NSRunningApplication?
@@ -13,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var reqUpdatedObserver: NSObjectProtocol?
     private var reqResolvedObserver: NSObjectProtocol?
     private var sessionUpdatedObserver: NSObjectProtocol?
+    private var mdUpdatedObserver: NSObjectProtocol?
+    private var mdDoneObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMinimalEditMenu()
@@ -81,6 +84,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self?.refreshDetection()
             }
         }
+        mdUpdatedObserver = dist.addObserver(
+            forName: KeasyIPC.mdUpdatedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            self?.handleIncomingMarkdown(path: note.object as? String)
+        }
+        mdDoneObserver = dist.addObserver(
+            forName: KeasyIPC.mdDoneNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self = self else { return }
+            self.markdownStore.reload()
+            self.updateStatusIcon()
+            if self.popover?.isShown == true {
+                self.popoverVC?.reloadPendingState()
+            }
+        }
 
         // Set notification delegate so clicking "[agent] is asking for a key" opens the target file.
         UNUserNotificationCenter.current().delegate = self
@@ -94,11 +116,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let obs = reqUpdatedObserver { dist.removeObserver(obs) }
         if let obs = reqResolvedObserver { dist.removeObserver(obs) }
         if let obs = sessionUpdatedObserver { dist.removeObserver(obs) }
+        if let obs = mdUpdatedObserver { dist.removeObserver(obs) }
+        if let obs = mdDoneObserver { dist.removeObserver(obs) }
     }
 
     private func updateStatusIcon() {
         let isDark = statusItem?.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        statusItem?.button?.image = Self.makeMenuBarIcon(hasPendingBadge: requestStore.hasAnyPending(), isDark: isDark)
+        let hasBadge = requestStore.hasAnyPending() || markdownStore.hasPendingAgentItem
+        statusItem?.button?.image = Self.makeMenuBarIcon(hasPendingBadge: hasBadge, isDark: isDark)
     }
 
     private func ensurePopover() -> (NSPopover, PopoverViewController) {
@@ -106,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             return (existingPopover, existingVC)
         }
 
-        let vc = PopoverViewController(detector: detector, requestStore: requestStore)
+        let vc = PopoverViewController(detector: detector, requestStore: requestStore, markdownStore: markdownStore)
         let pop = NSPopover()
         vc.onRequestResize = { [weak pop] size in
             pop?.contentSize = size
@@ -152,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let button = statusItem.button else { return }
 
         requestStore.reload()
+        markdownStore.reload()
         updateStatusIcon()
 
         let (pop, _) = ensurePopover()
@@ -192,6 +218,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         if popover?.isShown == true {
             popoverVC?.reloadPendingState()
+        }
+    }
+
+    private func handleIncomingMarkdown(path: String?) {
+        let items = markdownStore.reload()
+        updateStatusIcon()
+        let target = items.first(where: { $0.path == path }) ?? items.first(where: { $0.isAgentSent })
+        if let item = target {
+            sendMarkdownNotification(for: item)
+        }
+        if popover?.isShown == true {
+            popoverVC?.reloadPendingState()
+        }
+    }
+
+    private func sendMarkdownNotification(for item: MarkdownItem) {
+        let agent = item.agent ?? "Agent"
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            if granted {
+                let content = UNMutableNotificationContent()
+                content.title = "\(agent) sent a markdown file"
+                content.subtitle = item.fileName
+                content.sound = .default
+                content.userInfo = ["mdPath": item.path]
+                let nreq = UNNotificationRequest(identifier: "keasy-md-\(item.id)", content: content, trigger: nil)
+                center.add(nreq, withCompletionHandler: nil)
+            } else {
+                let title = "\(agent) sent a markdown file".replacingOccurrences(of: "\"", with: "\\\"")
+                let body = item.fileName.replacingOccurrences(of: "\"", with: "\\\"")
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                proc.arguments = ["-e", "display notification \"\(body)\" with title \"\(title)\""]
+                try? proc.run()
+            }
         }
     }
 
@@ -241,7 +302,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let reqID = response.notification.request.content.userInfo["requestID"] as? String
+        let userInfo = response.notification.request.content.userInfo
+        if let mdPath = userInfo["mdPath"] as? String {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, let button = self.statusItem.button else { return }
+                let (pop, vc) = self.ensurePopover()
+                pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+                vc.openMarkdownEditor(selecting: mdPath)
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            completionHandler()
+            return
+        }
+        let reqID = userInfo["requestID"] as? String
         DispatchQueue.main.async { [weak self] in
             self?.openRequestedKey(id: reqID)
         }
@@ -250,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     private func openRequestedKey(id: String?) {
         requestStore.reload()
+        markdownStore.reload()
         updateStatusIcon()
         guard let req = requestStore.requests.first(where: { $0.id == id }) ?? requestStore.requests.first,
               let button = statusItem.button else { return }

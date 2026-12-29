@@ -815,10 +815,12 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
         case list
         case editor
         case settings
+        case markdown
     }
 
     private let detector: ProjectDetector
     private let requestStore: KeyRequestStore
+    private let markdownStore: MarkdownStore
     var onRequestResize: ((NSSize) -> Void)?
     var onRequestClose: (() -> Void)?
     var onRefreshRequested: (() -> Void)?
@@ -844,6 +846,7 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     private let listContainer = NSView()
     private let editorContainer = NSView()
     private let settingsContainer = NSView()
+    private lazy var markdownView = MarkdownEditorView(store: markdownStore)
 
     // List UI
     private let projectButton = NSButton()
@@ -852,6 +855,10 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     private let listStack = NSStackView()
     private let refreshButton = NSButton()
     private let moreButton = NSButton()
+    private let docsFooterBar = NSView()
+    private var docsFooterHeightConstraint: NSLayoutConstraint?
+    private let docsButton = NSButton()
+    private let docsDot = NSView()
 
     // Editor UI
     private let backButton = NSButton()
@@ -877,9 +884,10 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
 
     private var keyMonitor: Any?
 
-    init(detector: ProjectDetector, requestStore: KeyRequestStore) {
+    init(detector: ProjectDetector, requestStore: KeyRequestStore, markdownStore: MarkdownStore) {
         self.detector = detector
         self.requestStore = requestStore
+        self.markdownStore = markdownStore
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -896,10 +904,20 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
         buildListUI()
         buildEditorUI()
         buildSettingsUI()
+        markdownView.onBack = { [weak self] in
+            self?.reloadDocsFooter()
+            self?.onPendingChanged?()
+            self?.showListMode(animated: true)
+        }
+        markdownView.onStateChanged = { [weak self] in
+            self?.reloadDocsFooter()
+            self?.onPendingChanged?()
+        }
 
         effectView.addSubview(listContainer)
         effectView.addSubview(editorContainer)
         effectView.addSubview(settingsContainer)
+        effectView.addSubview(markdownView)
 
         NSLayoutConstraint.activate([
             listContainer.topAnchor.constraint(equalTo: effectView.topAnchor),
@@ -915,16 +933,30 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
             settingsContainer.topAnchor.constraint(equalTo: effectView.topAnchor),
             settingsContainer.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
             settingsContainer.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
-            settingsContainer.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
+            settingsContainer.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
+
+            markdownView.topAnchor.constraint(equalTo: effectView.topAnchor),
+            markdownView.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
+            markdownView.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
+            markdownView.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
         ])
 
         editorContainer.isHidden = true
         settingsContainer.isHidden = true
+        markdownView.isHidden = true
+    }
+
+    override func viewWillAppear() {
+        super.viewWillAppear()
+        reloadDocsFooter()
+        view.layoutSubtreeIfNeeded()
     }
 
     override func viewDidAppear() {
         super.viewDidAppear()
         installKeyMonitor()
+        reloadDocsFooter()
+        view.layoutSubtreeIfNeeded()
     }
 
     override func viewWillDisappear() {
@@ -946,11 +978,31 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     }
 
     func reloadPendingState() {
+        markdownStore.reload()
+        reloadDocsFooter()
         if mode == .list {
             reloadFiles()
+            showListMode(animated: false)
         } else if mode == .editor {
             rebuildEditorRows()
+        } else if mode == .markdown {
+            markdownView.reload()
         }
+    }
+
+    func openMarkdownEditor(selecting path: String? = nil) {
+        markdownStore.reload()
+        let item = path.flatMap { p in
+            let norm = URL(fileURLWithPath: p).standardizedFileURL.path.lowercased()
+            return markdownStore.items.first { $0.path.lowercased() == norm }
+        }
+        mode = .markdown
+        listContainer.isHidden = true
+        editorContainer.isHidden = true
+        settingsContainer.isHidden = true
+        markdownView.isHidden = false
+        markdownView.reload(selecting: item)
+        onRequestResize?(NSSize(width: 580, height: 480))
     }
 
     func openProjectAndRequest(_ req: KeyRequest) {
@@ -997,6 +1049,9 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
                 if self.mode == .editor {
                     self.saveCurrentDocument()
                     return nil
+                } else if self.mode == .markdown {
+                    self.markdownView.handleSaveShortcut()
+                    return nil
                 }
             }
             // ⌘F -> Filter in editor
@@ -1010,6 +1065,10 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
             if event.keyCode == 53 {
                 if self.mode == .editor {
                     self.handleBack()
+                } else if self.mode == .markdown {
+                    self.markdownView.saveIfDirty()
+                    self.reloadDocsFooter()
+                    self.showListMode(animated: true)
                 } else if self.mode == .settings {
                     self.showListMode(animated: true)
                 } else {
@@ -1081,6 +1140,34 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
         listContainer.addSubview(topDivider)
         listContainer.addSubview(listStack)
 
+        // Hidden-by-default bottom-left Docs button (zero height when off & no pending agent markdown).
+        docsFooterBar.translatesAutoresizingMaskIntoConstraints = false
+        let initialShow = markdownStore.shouldShowFooterIcon
+        docsFooterBar.isHidden = !initialShow
+
+        docsButton.image = DocsIconFactory.makeIcon(size: NSSize(width: 16, height: 16), color: .labelColor)
+        docsButton.imagePosition = .imageOnly
+        docsButton.isBordered = false
+        docsButton.setAccessibilityLabel("Markdown Drop")
+        docsButton.toolTip = "Markdown Drop"
+        docsButton.target = self
+        docsButton.action = #selector(handleDocsButton)
+        docsButton.translatesAutoresizingMaskIntoConstraints = false
+
+        docsDot.wantsLayer = true
+        docsDot.layer?.cornerRadius = 2.75
+        docsDot.layer?.backgroundColor = NSColor.white.cgColor
+        docsDot.isHidden = true
+        docsDot.translatesAutoresizingMaskIntoConstraints = false
+
+        docsFooterBar.addSubview(docsButton)
+        docsFooterBar.addSubview(docsDot)
+
+        listContainer.addSubview(docsFooterBar)
+
+        let docsH = docsFooterBar.heightAnchor.constraint(equalToConstant: initialShow ? 26 : 0)
+        docsFooterHeightConstraint = docsH
+
         NSLayoutConstraint.activate([
             projectButton.topAnchor.constraint(equalTo: listContainer.topAnchor, constant: 12),
             projectButton.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor, constant: 12),
@@ -1110,7 +1197,22 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
             listStack.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 8),
             listStack.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor, constant: 8),
             listStack.trailingAnchor.constraint(equalTo: listContainer.trailingAnchor, constant: -8),
-            listStack.bottomAnchor.constraint(equalTo: listContainer.bottomAnchor, constant: -10)
+            listStack.bottomAnchor.constraint(equalTo: docsFooterBar.topAnchor, constant: -6),
+
+            docsFooterBar.leadingAnchor.constraint(equalTo: listContainer.leadingAnchor),
+            docsFooterBar.trailingAnchor.constraint(equalTo: listContainer.trailingAnchor),
+            docsFooterBar.bottomAnchor.constraint(equalTo: listContainer.bottomAnchor, constant: -4),
+            docsH,
+
+            docsButton.leadingAnchor.constraint(equalTo: docsFooterBar.leadingAnchor, constant: 10),
+            docsButton.centerYAnchor.constraint(equalTo: docsFooterBar.centerYAnchor),
+            docsButton.widthAnchor.constraint(equalToConstant: 22),
+            docsButton.heightAnchor.constraint(equalToConstant: 22),
+
+            docsDot.topAnchor.constraint(equalTo: docsButton.topAnchor, constant: 1),
+            docsDot.trailingAnchor.constraint(equalTo: docsButton.trailingAnchor, constant: 0),
+            docsDot.widthAnchor.constraint(equalToConstant: 5.5),
+            docsDot.heightAnchor.constraint(equalToConstant: 5.5)
         ])
     }
 
@@ -1409,16 +1511,42 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
         }
     }
 
+    private func reloadDocsFooter() {
+        markdownStore.reload()
+        let show = markdownStore.shouldShowFooterIcon
+        docsFooterBar.isHidden = !show
+        docsFooterHeightConstraint?.constant = show ? 26 : 0
+        let hasPending = markdownStore.hasPendingAgentItem
+        docsDot.isHidden = !hasPending
+        let isDark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        docsDot.layer?.backgroundColor = (isDark ? NSColor.white : NSColor.black).cgColor
+        docsButton.image = DocsIconFactory.makeIcon(
+            size: NSSize(width: 15, height: 15),
+            color: hasPending ? .labelColor : .secondaryLabelColor
+        )
+        docsFooterBar.needsLayout = true
+        docsFooterBar.needsDisplay = true
+        docsButton.needsDisplay = true
+        listContainer.needsLayout = true
+    }
+
+    @objc private func handleDocsButton() {
+        openMarkdownEditor()
+    }
+
     private func showListMode(animated: Bool) {
         mode = .list
         editorContainer.isHidden = true
         settingsContainer.isHidden = true
+        markdownView.isHidden = true
         listContainer.isHidden = false
+        reloadDocsFooter()
 
         let rowCount = max(1, listStack.arrangedSubviews.filter { !($0.subviews.isEmpty) }.count)
         let hasSpacer = listStack.arrangedSubviews.contains { $0.subviews.isEmpty }
-        let height = CGFloat(78 + rowCount * 38 + max(0, rowCount - 1) * 4 + (hasSpacer ? 8 : 0))
-        onRequestResize?(NSSize(width: 304, height: min(max(height, 124), 300)))
+        let docsExtra: CGFloat = markdownStore.shouldShowFooterIcon ? 22 : 0
+        let height = CGFloat(78 + rowCount * 38 + max(0, rowCount - 1) * 4 + (hasSpacer ? 8 : 0)) + docsExtra
+        onRequestResize?(NSSize(width: 304, height: min(max(height, 124), 330)))
     }
 
     // MARK: - Settings UI (Agent Hooks)
@@ -1504,11 +1632,12 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
         mode = .settings
         listContainer.isHidden = true
         editorContainer.isHidden = true
+        markdownView.isHidden = true
         settingsContainer.isHidden = false
         settingsStatusLabel.stringValue = ""
         let count = reloadSettingsRows()
-        let height = CGFloat(106 + max(1, count) * 38)
-        onRequestResize?(NSSize(width: 320, height: min(max(height, 160), 380)))
+        let height = CGFloat(106 + max(1, count) * 38 + 46)
+        onRequestResize?(NSSize(width: 320, height: min(max(height, 196), 440)))
     }
 
     @objc private func handleSettingsBack() {
@@ -1558,7 +1687,75 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
             settingsStack.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: settingsStack.widthAnchor).isActive = true
         }
+
+        // Subtle separator + Markdown Drop toggle (off by default).
+        let sep = makeDivider()
+        settingsStack.addArrangedSubview(sep)
+        sep.widthAnchor.constraint(equalTo: settingsStack.widthAnchor).isActive = true
+        let mdRow = makeMarkdownToggleRow()
+        settingsStack.addArrangedSubview(mdRow)
+        mdRow.widthAnchor.constraint(equalTo: settingsStack.widthAnchor).isActive = true
+
         return statuses.count
+    }
+
+    private func makeMarkdownToggleRow() -> NSView {
+        let row = NSView()
+        row.wantsLayer = true
+        row.layer?.cornerRadius = 7
+        row.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = NSImageView()
+        icon.image = DocsIconFactory.makeIcon(size: NSSize(width: 17, height: 17), color: .secondaryLabelColor)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLabel = NSTextField(labelWithString: "Markdown Drop")
+        nameLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        nameLabel.textColor = .labelColor
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let subLabel = NSTextField(labelWithString: "Bottom-left docs icon (off by default)")
+        subLabel.font = .systemFont(ofSize: 10, weight: .regular)
+        subLabel.textColor = .tertiaryLabelColor
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let toggle = NSSwitch()
+        toggle.controlSize = .mini
+        toggle.state = markdownStore.isPersistentEnabled ? .on : .off
+        toggle.target = self
+        toggle.action = #selector(handleToggleMarkdownDrop(_:))
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(icon)
+        row.addSubview(nameLabel)
+        row.addSubview(subLabel)
+        row.addSubview(toggle)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 36),
+
+            icon.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 9),
+            icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+
+            nameLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            nameLabel.topAnchor.constraint(equalTo: row.topAnchor, constant: 4),
+
+            subLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 0),
+
+            toggle.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -10),
+            toggle.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        return row
+    }
+
+    @objc private func handleToggleMarkdownDrop(_ sender: NSSwitch) {
+        markdownStore.isPersistentEnabled = (sender.state == .on)
+        reloadDocsFooter()
+        onPendingChanged?()
     }
 
     private func makeAgentIntegrationRow(_ status: AgentIntegrationStatus) -> NSView {

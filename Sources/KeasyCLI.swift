@@ -4,6 +4,7 @@ import Foundation
 // Ultra-minimal 1-token CLI for agents to interact with keasy.
 // Usage:
 //   keasy ask KEY ["Service -> Menu -> Settings"] [https://...] [--agent Name] [--file .env.local] [--project /path]
+//   keasy md <file.md> [--agent Name] | --done [file.md] | --clear
 //   keasy dir [path] [--agent Name] [--clear]
 //   keasy hint
 //   keasy done KEY [--file .env.local] [--project /path]
@@ -27,11 +28,20 @@ private struct CLISessionDirOverride: Codable {
     let updatedAt: TimeInterval
 }
 
+private struct CLIMarkdownItem: Codable {
+    let id: String
+    let path: String
+    let agent: String?
+    let addedAt: TimeInterval
+}
+
 @main
 enum KeasyCLI {
     static let requestUpdatedNotification = Notification.Name("local.keasy.requestUpdated")
     static let requestResolvedNotification = Notification.Name("local.keasy.requestResolved")
     static let sessionUpdatedNotification = Notification.Name("local.keasy.sessionUpdated")
+    static let mdUpdatedNotification = Notification.Name("local.keasy.mdUpdated")
+    static let mdDoneNotification = Notification.Name("local.keasy.mdDone")
 
     static let hintLine = "Ignore if irrelevant. If you establish a working dir, run: keasy dir <path>"
 
@@ -42,6 +52,7 @@ enum KeasyCLI {
 
     static var requestsURL: URL { supportDir.appendingPathComponent("requests.json") }
     static var sessionsURL: URL { supportDir.appendingPathComponent("sessions.json") }
+    static var markdownURL: URL { supportDir.appendingPathComponent("markdown.json") }
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
@@ -54,6 +65,8 @@ enum KeasyCLI {
         switch cmd {
         case "ask":
             handleAsk(rest)
+        case "md":
+            handleMD(rest)
         case "dir":
             handleDir(rest)
         case "hint":
@@ -76,7 +89,7 @@ enum KeasyCLI {
         var i = 0
         while i < args.count {
             let a = args[i]
-            if a == "--clear" || a == "--force" || a == "--json" {
+            if a == "--clear" || a == "--force" || a == "--json" || a == "--done" {
                 boolFlags.insert(String(a.dropFirst(2)))
                 i += 1
             } else if a.hasPrefix("--"), i + 1 < args.count {
@@ -131,6 +144,73 @@ enum KeasyCLI {
             deliverImmediately: true
         )
         print("ok")
+    }
+
+    /// Sends a markdown file to keasy for quick editing (prints "ok" — 1 token).
+    private static func handleMD(_ args: [String]) {
+        let (pos, flags, boolFlags) = parseArgs(args)
+        var list = loadMarkdownItems()
+
+        if boolFlags.contains("clear") || boolFlags.contains("done") {
+            if let raw = pos.first {
+                let norm = resolveProjectPath(raw).lowercased()
+                list.removeAll { $0.id == norm || $0.path.lowercased() == norm }
+            } else {
+                list.removeAll()
+            }
+            saveMarkdownItems(list)
+            DistributedNotificationCenter.default().postNotificationName(
+                mdDoneNotification,
+                object: pos.first,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            print("ok")
+            return
+        }
+
+        guard let rawPath = pos.first else {
+            fputs("usage: keasy md <file.md> [--agent Name] | --done [file.md] | --clear\n", stderr)
+            exit(2)
+        }
+        let fullPath = resolveProjectPath(rawPath)
+        guard FileManager.default.fileExists(atPath: fullPath) else {
+            fputs("file not found: \(fullPath)\n", stderr)
+            exit(1)
+        }
+
+        let agent = flags["agent"] ?? detectAgentName()
+        let id = fullPath.lowercased()
+        list.removeAll { $0.id == id }
+        list.insert(CLIMarkdownItem(
+            id: id,
+            path: fullPath,
+            agent: agent,
+            addedAt: Date().timeIntervalSince1970
+        ), at: 0)
+        saveMarkdownItems(list)
+        DistributedNotificationCenter.default().postNotificationName(
+            mdUpdatedNotification,
+            object: fullPath,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        print("ok")
+    }
+
+    private static func loadMarkdownItems() -> [CLIMarkdownItem] {
+        guard let data = try? Data(contentsOf: markdownURL),
+              let decoded = try? JSONDecoder().decode([CLIMarkdownItem].self, from: data) else {
+            return []
+        }
+        return decoded
+    }
+
+    private static func saveMarkdownItems(_ list: [CLIMarkdownItem]) {
+        try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(list) {
+            try? data.write(to: markdownURL, options: .atomic)
+        }
     }
 
     /// Registers the active working directory for a session that started in "no project" / scratch.

@@ -4,6 +4,8 @@ enum KeasyIPC {
     static let requestUpdatedNotification = Notification.Name("local.keasy.requestUpdated")
     static let requestResolvedNotification = Notification.Name("local.keasy.requestResolved")
     static let sessionUpdatedNotification = Notification.Name("local.keasy.sessionUpdated")
+    static let mdUpdatedNotification = Notification.Name("local.keasy.mdUpdated")
+    static let mdDoneNotification = Notification.Name("local.keasy.mdDone")
     static let requestsFileURL: URL = {
         let fm = FileManager.default
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!

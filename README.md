@@ -66,6 +66,9 @@ cd keasy
 # Flag an empty key (prints "ok" — 1 token)
 keasy ask CLOUDFLARE_API_TOKEN "Cloudflare -> R2 -> Manage API Tokens" "https://dash.cloudflare.com/"
 
+# Send a markdown file for quick editing in keasy's dropdown (prints "ok")
+keasy md ./PLAN.md
+
 # Register the active dir for a session that started in "no project" / scratch (prints "ok")
 keasy dir /path/to/project
 
