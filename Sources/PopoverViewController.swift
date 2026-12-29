@@ -691,6 +691,7 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     private enum Mode {
         case list
         case editor
+        case settings
     }
 
     private let detector: ProjectDetector
@@ -719,6 +720,7 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     private let effectView = NSVisualEffectView()
     private let listContainer = NSView()
     private let editorContainer = NSView()
+    private let settingsContainer = NSView()
 
     // List UI
     private let projectButton = NSButton()
@@ -744,6 +746,12 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     private let saveButton = NSButton()
     private let shortcutHint = NSTextField(labelWithString: "⌘S")
 
+    // Settings UI
+    private let settingsBackButton = NSButton()
+    private let settingsStack = NSStackView()
+    private let installAllButton = NSButton()
+    private let settingsStatusLabel = NSTextField(labelWithString: "")
+
     private var keyMonitor: Any?
 
     init(detector: ProjectDetector, requestStore: KeyRequestStore) {
@@ -764,9 +772,11 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
 
         buildListUI()
         buildEditorUI()
+        buildSettingsUI()
 
         effectView.addSubview(listContainer)
         effectView.addSubview(editorContainer)
+        effectView.addSubview(settingsContainer)
 
         NSLayoutConstraint.activate([
             listContainer.topAnchor.constraint(equalTo: effectView.topAnchor),
@@ -777,10 +787,16 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
             editorContainer.topAnchor.constraint(equalTo: effectView.topAnchor),
             editorContainer.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
             editorContainer.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
-            editorContainer.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
+            editorContainer.bottomAnchor.constraint(equalTo: effectView.bottomAnchor),
+
+            settingsContainer.topAnchor.constraint(equalTo: effectView.topAnchor),
+            settingsContainer.leadingAnchor.constraint(equalTo: effectView.leadingAnchor),
+            settingsContainer.trailingAnchor.constraint(equalTo: effectView.trailingAnchor),
+            settingsContainer.bottomAnchor.constraint(equalTo: effectView.bottomAnchor)
         ])
 
         editorContainer.isHidden = true
+        settingsContainer.isHidden = true
     }
 
     override func viewDidAppear() {
@@ -809,7 +825,7 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     func reloadPendingState() {
         if mode == .list {
             reloadFiles()
-        } else {
+        } else if mode == .editor {
             rebuildEditorRows()
         }
     }
@@ -871,6 +887,8 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
             if event.keyCode == 53 {
                 if self.mode == .editor {
                     self.handleBack()
+                } else if self.mode == .settings {
+                    self.showListMode(animated: true)
                 } else {
                     self.onRequestClose?()
                 }
@@ -1271,12 +1289,268 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
     private func showListMode(animated: Bool) {
         mode = .list
         editorContainer.isHidden = true
+        settingsContainer.isHidden = true
         listContainer.isHidden = false
 
         let rowCount = max(1, listStack.arrangedSubviews.filter { !($0.subviews.isEmpty) }.count)
         let hasSpacer = listStack.arrangedSubviews.contains { $0.subviews.isEmpty }
         let height = CGFloat(78 + rowCount * 38 + max(0, rowCount - 1) * 4 + (hasSpacer ? 8 : 0))
         onRequestResize?(NSSize(width: 304, height: min(max(height, 124), 300)))
+    }
+
+    // MARK: - Settings UI (Agent Hooks)
+
+    private func buildSettingsUI() {
+        settingsContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        configureIconButton(settingsBackButton, symbol: "chevron.left", tooltip: "Back to files (Esc)", action: #selector(handleSettingsBack))
+
+        let title = NSTextField(labelWithString: "Settings")
+        title.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        title.textColor = .labelColor
+        title.translatesAutoresizingMaskIntoConstraints = false
+
+        let subtitle = NSTextField(labelWithString: "Hooks")
+        subtitle.font = .systemFont(ofSize: 11, weight: .regular)
+        subtitle.textColor = .tertiaryLabelColor
+        subtitle.translatesAutoresizingMaskIntoConstraints = false
+
+        let topDivider = makeDivider()
+
+        settingsStack.orientation = .vertical
+        settingsStack.spacing = 4
+        settingsStack.alignment = .width
+        settingsStack.translatesAutoresizingMaskIntoConstraints = false
+
+        let bottomDivider = makeDivider()
+
+        settingsStatusLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
+        settingsStatusLabel.textColor = .tertiaryLabelColor
+        settingsStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        installAllButton.title = "Install All Hooks"
+        installAllButton.bezelStyle = .rounded
+        installAllButton.controlSize = .small
+        installAllButton.target = self
+        installAllButton.action = #selector(handleInstallAllHooks)
+        installAllButton.translatesAutoresizingMaskIntoConstraints = false
+
+        settingsContainer.addSubview(settingsBackButton)
+        settingsContainer.addSubview(title)
+        settingsContainer.addSubview(subtitle)
+        settingsContainer.addSubview(topDivider)
+        settingsContainer.addSubview(settingsStack)
+        settingsContainer.addSubview(bottomDivider)
+        settingsContainer.addSubview(settingsStatusLabel)
+        settingsContainer.addSubview(installAllButton)
+
+        NSLayoutConstraint.activate([
+            settingsBackButton.topAnchor.constraint(equalTo: settingsContainer.topAnchor, constant: 10),
+            settingsBackButton.leadingAnchor.constraint(equalTo: settingsContainer.leadingAnchor, constant: 10),
+            settingsBackButton.widthAnchor.constraint(equalToConstant: 24),
+            settingsBackButton.heightAnchor.constraint(equalToConstant: 24),
+
+            title.leadingAnchor.constraint(equalTo: settingsBackButton.trailingAnchor, constant: 4),
+            title.centerYAnchor.constraint(equalTo: settingsBackButton.centerYAnchor),
+
+            subtitle.leadingAnchor.constraint(equalTo: title.trailingAnchor, constant: 7),
+            subtitle.centerYAnchor.constraint(equalTo: settingsBackButton.centerYAnchor),
+
+            topDivider.topAnchor.constraint(equalTo: settingsBackButton.bottomAnchor, constant: 8),
+            topDivider.leadingAnchor.constraint(equalTo: settingsContainer.leadingAnchor, constant: 10),
+            topDivider.trailingAnchor.constraint(equalTo: settingsContainer.trailingAnchor, constant: -10),
+
+            settingsStack.topAnchor.constraint(equalTo: topDivider.bottomAnchor, constant: 8),
+            settingsStack.leadingAnchor.constraint(equalTo: settingsContainer.leadingAnchor, constant: 10),
+            settingsStack.trailingAnchor.constraint(equalTo: settingsContainer.trailingAnchor, constant: -10),
+
+            bottomDivider.topAnchor.constraint(equalTo: settingsStack.bottomAnchor, constant: 8),
+            bottomDivider.leadingAnchor.constraint(equalTo: settingsContainer.leadingAnchor, constant: 10),
+            bottomDivider.trailingAnchor.constraint(equalTo: settingsContainer.trailingAnchor, constant: -10),
+
+            settingsStatusLabel.leadingAnchor.constraint(equalTo: settingsContainer.leadingAnchor, constant: 12),
+            settingsStatusLabel.centerYAnchor.constraint(equalTo: installAllButton.centerYAnchor),
+
+            installAllButton.topAnchor.constraint(equalTo: bottomDivider.bottomAnchor, constant: 9),
+            installAllButton.trailingAnchor.constraint(equalTo: settingsContainer.trailingAnchor, constant: -12),
+            installAllButton.bottomAnchor.constraint(equalTo: settingsContainer.bottomAnchor, constant: -10)
+        ])
+    }
+
+    @objc private func showSettingsMode() {
+        mode = .settings
+        listContainer.isHidden = true
+        editorContainer.isHidden = true
+        settingsContainer.isHidden = false
+        settingsStatusLabel.stringValue = ""
+        let count = reloadSettingsRows()
+        let height = CGFloat(106 + max(1, count) * 38)
+        onRequestResize?(NSSize(width: 320, height: min(max(height, 160), 380)))
+    }
+
+    @objc private func handleSettingsBack() {
+        showListMode(animated: true)
+    }
+
+    @discardableResult
+    private func reloadSettingsRows() -> Int {
+        settingsStack.arrangedSubviews.forEach {
+            settingsStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+
+        let statuses = AgentIntegrations.installedStatuses()
+        let direct = statuses.filter { $0.canToggleDirectly }
+        let allInstalled = !direct.isEmpty && direct.allSatisfy { $0.isConfigured }
+
+        if allInstalled {
+            installAllButton.title = "All Installed"
+            installAllButton.isEnabled = false
+        } else {
+            let missing = direct.filter { !$0.isConfigured }.count
+            installAllButton.title = missing == direct.count ? "Install All Hooks" : "Install Missing (\(missing))"
+            installAllButton.isEnabled = !direct.isEmpty
+        }
+
+        if statuses.isEmpty {
+            let empty = NSTextField(labelWithString: "No supported agents detected")
+            empty.font = .systemFont(ofSize: 12)
+            empty.textColor = .secondaryLabelColor
+            empty.alignment = .center
+            empty.translatesAutoresizingMaskIntoConstraints = false
+            let wrap = NSView()
+            wrap.translatesAutoresizingMaskIntoConstraints = false
+            wrap.addSubview(empty)
+            NSLayoutConstraint.activate([
+                wrap.heightAnchor.constraint(equalToConstant: 40),
+                empty.centerXAnchor.constraint(equalTo: wrap.centerXAnchor),
+                empty.centerYAnchor.constraint(equalTo: wrap.centerYAnchor)
+            ])
+            settingsStack.addArrangedSubview(wrap)
+            return 1
+        }
+
+        for status in statuses {
+            let row = makeAgentIntegrationRow(status)
+            settingsStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: settingsStack.widthAnchor).isActive = true
+        }
+        return statuses.count
+    }
+
+    private func makeAgentIntegrationRow(_ status: AgentIntegrationStatus) -> NSView {
+        let row = NSView()
+        row.wantsLayer = true
+        row.layer?.cornerRadius = 7
+        row.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.035).cgColor
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = NSImageView()
+        icon.image = detector.appIcon(for: status.kind, size: NSSize(width: 18, height: 18))
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLabel = NSTextField(labelWithString: status.name)
+        nameLabel.font = .systemFont(ofSize: 12.5, weight: .medium)
+        nameLabel.textColor = .labelColor
+        nameLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let subLabel = NSTextField(labelWithString: status.subtitle)
+        subLabel.font = .systemFont(ofSize: 10, weight: .regular)
+        subLabel.textColor = .tertiaryLabelColor
+        subLabel.lineBreakMode = .byTruncatingMiddle
+        subLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let dot = NSView()
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 3
+        dot.layer?.backgroundColor = (status.isConfigured ? NSColor.systemGreen : NSColor.tertiaryLabelColor.withAlphaComponent(0.45)).cgColor
+        dot.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(icon)
+        row.addSubview(nameLabel)
+        row.addSubview(subLabel)
+        row.addSubview(dot)
+
+        var trailingTarget: NSLayoutXAxisAnchor = row.trailingAnchor
+        var trailingConst: CGFloat = -76
+
+        if status.canToggleDirectly {
+            let btn = NSButton(
+                title: status.isConfigured ? "Remove" : "Install",
+                target: self,
+                action: #selector(handleToggleSingleAgent(_:))
+            )
+            btn.bezelStyle = .rounded
+            btn.controlSize = .mini
+            btn.identifier = NSUserInterfaceItemIdentifier("\(status.id):\(status.isConfigured ? "remove" : "install")")
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            row.addSubview(btn)
+            NSLayoutConstraint.activate([
+                btn.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -8),
+                btn.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+                btn.widthAnchor.constraint(equalToConstant: 60)
+            ])
+            trailingTarget = btn.leadingAnchor
+            trailingConst = -8
+        }
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 36),
+
+            icon.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 9),
+            icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            icon.heightAnchor.constraint(equalToConstant: 18),
+
+            nameLabel.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            nameLabel.topAnchor.constraint(equalTo: row.topAnchor, constant: 4),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
+
+            subLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
+            subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 0),
+            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: dot.leadingAnchor, constant: -8),
+
+            dot.trailingAnchor.constraint(equalTo: trailingTarget, constant: trailingConst),
+            dot.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            dot.widthAnchor.constraint(equalToConstant: 6),
+            dot.heightAnchor.constraint(equalToConstant: 6)
+        ])
+
+        return row
+    }
+
+    @objc private func handleInstallAllHooks() {
+        do {
+            try AgentIntegrations.installAll()
+            reloadSettingsRows()
+            settingsStatusLabel.stringValue = "Installed"
+            settingsStatusLabel.textColor = .systemGreen
+        } catch {
+            showErrorAlert(title: "Hook install failed", message: error.localizedDescription)
+        }
+    }
+
+    @objc private func handleToggleSingleAgent(_ sender: NSButton) {
+        guard let raw = sender.identifier?.rawValue else { return }
+        let parts = raw.split(separator: ":")
+        guard parts.count == 2 else { return }
+        let id = String(parts[0])
+        let action = String(parts[1])
+        do {
+            if action == "install" {
+                try AgentIntegrations.install(id: id)
+                settingsStatusLabel.stringValue = "Installed"
+                settingsStatusLabel.textColor = .systemGreen
+            } else {
+                try AgentIntegrations.remove(id: id)
+                settingsStatusLabel.stringValue = "Removed"
+                settingsStatusLabel.textColor = .secondaryLabelColor
+            }
+            reloadSettingsRows()
+        } catch {
+            showErrorAlert(title: "Couldn't update \(id)", message: error.localizedDescription)
+        }
     }
 
     // MARK: - Create & Open Editor
@@ -1336,6 +1610,7 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
 
             mode = .editor
             listContainer.isHidden = true
+            settingsContainer.isHidden = true
             editorContainer.isHidden = false
 
             let extraGuideHeight = pending.filter { expandedGuideKeys.contains($0.key) }.count * 46
@@ -1649,6 +1924,11 @@ final class PopoverViewController: NSViewController, NSSearchFieldDelegate {
 
     @objc private func showMoreMenu() {
         let menu = NSMenu()
+
+        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(showSettingsMode), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
 
         let launchItem = NSMenuItem(title: "Launch at Login", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         launchItem.target = self
