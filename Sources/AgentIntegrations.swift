@@ -22,6 +22,7 @@ enum AgentIntegrations {
 
     // MARK: - Paths
 
+    private static var keasyBin: String { "\(home)/.local/bin/keasy" }
     private static var claudeSettingsPath: String { "\(home)/.claude/settings.json" }
     private static var codexHooksPath: String { "\(home)/.codex/hooks.json" }
     private static var antigravityHooksPath: String { "\(home)/.gemini/config/hooks.json" }
@@ -37,7 +38,7 @@ enum AgentIntegrations {
         let claudeInstalled = isAppInstalled(bundleID: "com.anthropic.claudefordesktop", path: "/Applications/Claude.app")
             || fm.fileExists(atPath: "\(home)/.claude")
             || fm.fileExists(atPath: "\(home)/.local/bin/claude")
-        let claudeConfigured = isJSONHookInstalled(at: claudeSettingsPath, command: "keasy hint")
+        let claudeConfigured = isJSONHookInstalled(at: claudeSettingsPath, commandContains: "keasy hint")
         if claudeInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .claudeCode,
@@ -54,7 +55,7 @@ enum AgentIntegrations {
         let codexInstalled = isAppInstalled(bundleID: "com.openai.codex", path: "/Applications/Codex.app")
             || fm.fileExists(atPath: "\(home)/.codex")
             || fm.fileExists(atPath: "\(home)/.local/bin/codex")
-        let codexConfigured = isJSONHookInstalled(at: codexHooksPath, command: "keasy hint")
+        let codexConfigured = isJSONHookInstalled(at: codexHooksPath, commandContains: "keasy hint")
         if codexInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .codex,
@@ -145,9 +146,9 @@ enum AgentIntegrations {
     static func install(id: String) throws {
         switch id {
         case "claude":
-            try setJSONSessionStartHook(at: claudeSettingsPath, command: "keasy hint", matcher: "", enabled: true)
+            try setJSONSessionStartHook(at: claudeSettingsPath, command: "\"\(keasyBin)\" hint", matcher: "", enabled: true)
         case "codex":
-            try setJSONSessionStartHook(at: codexHooksPath, command: "keasy hint", matcher: "startup", enabled: true)
+            try setJSONSessionStartHook(at: codexHooksPath, command: "\"\(keasyBin)\" hint", matcher: "startup", enabled: true)
         case "antigravity":
             try setAntigravityHook(enabled: true)
         case "opencode":
@@ -162,9 +163,9 @@ enum AgentIntegrations {
     static func remove(id: String) throws {
         switch id {
         case "claude":
-            try setJSONSessionStartHook(at: claudeSettingsPath, command: "keasy hint", matcher: "", enabled: false)
+            try setJSONSessionStartHook(at: claudeSettingsPath, command: "\"\(keasyBin)\" hint", matcher: "", enabled: false)
         case "codex":
-            try setJSONSessionStartHook(at: codexHooksPath, command: "keasy hint", matcher: "startup", enabled: false)
+            try setJSONSessionStartHook(at: codexHooksPath, command: "\"\(keasyBin)\" hint", matcher: "startup", enabled: false)
         case "antigravity":
             try setAntigravityHook(enabled: false)
         case "opencode":
@@ -178,7 +179,7 @@ enum AgentIntegrations {
 
     // MARK: - Claude Code & Codex (`hooks.SessionStart` JSON)
 
-    private static func isJSONHookInstalled(at path: String, command: String) -> Bool {
+    private static func isJSONHookInstalled(at path: String, commandContains needle: String) -> Bool {
         guard let data = fm.contents(atPath: path),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let hooks = root["hooks"] as? [String: Any],
@@ -187,7 +188,7 @@ enum AgentIntegrations {
         }
         return sessionStart.contains { entry in
             guard let list = entry["hooks"] as? [[String: Any]] else { return false }
-            return list.contains { ($0["command"] as? String)?.trimmingCharacters(in: .whitespaces) == command }
+            return list.contains { ($0["command"] as? String)?.contains(needle) == true }
         }
     }
 
@@ -204,18 +205,17 @@ enum AgentIntegrations {
         var hooks = (root["hooks"] as? [String: Any]) ?? [:]
         var sessionStart = (hooks["SessionStart"] as? [[String: Any]]) ?? []
 
+        // Always strip older bare/duplicate keasy hint entries first so updates stay clean.
+        sessionStart.removeAll { entry in
+            guard let list = entry["hooks"] as? [[String: Any]] else { return false }
+            return list.contains { ($0["command"] as? String)?.contains("keasy hint") == true }
+        }
+
         if enabled {
-            if !isJSONHookInstalled(at: path, command: command) {
-                sessionStart.append([
-                    "matcher": matcher,
-                    "hooks": [["type": "command", "command": command]]
-                ])
-            }
-        } else {
-            sessionStart.removeAll { entry in
-                guard let list = entry["hooks"] as? [[String: Any]] else { return false }
-                return list.contains { ($0["command"] as? String)?.trimmingCharacters(in: .whitespaces) == command }
-            }
+            sessionStart.append([
+                "matcher": matcher,
+                "hooks": [["type": "command", "command": command]]
+            ])
         }
 
         if sessionStart.isEmpty {
@@ -267,7 +267,7 @@ enum AgentIntegrations {
                 "SessionStart": [
                     [
                         "type": "command",
-                        "command": "keasy hint --json",
+                        "command": "\"\(keasyBin)\" hint --json",
                         "timeout": 5
                     ]
                 ]
@@ -305,7 +305,7 @@ enum AgentIntegrations {
               if (event?.type !== "session.created") return;
               try {
                 const args = directory ? ["hint", "--project", directory] : ["hint"];
-                const hint = execFileSync("keasy", args, { encoding: "utf8" }).trim();
+                const hint = execFileSync("\(keasyBin)", args, { encoding: "utf8" }).trim();
                 if (!hint) return;
                 const sessionID = event?.properties?.id || event?.properties?.info?.id;
                 if (sessionID && client?.session?.prompt) {
@@ -340,7 +340,7 @@ enum AgentIntegrations {
           pi.on("session_start", async (_event: any, ctx: any) => {
             try {
               const args = ctx?.cwd ? ["hint", "--project", ctx.cwd] : ["hint"];
-              const hint = execFileSync("keasy", args, { encoding: "utf8" }).trim();
+              const hint = execFileSync("\(keasyBin)", args, { encoding: "utf8" }).trim();
               if (!hint) return;
               if (typeof pi.sendMessage === "function") {
                 pi.sendMessage({ customType: "keasy-hint", content: hint, display: false });
