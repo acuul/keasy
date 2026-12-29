@@ -77,27 +77,23 @@ keasy list
 keasy done CLOUDFLARE_API_TOKEN
 ```
 
-### No-project `SessionStart` hook
+### Native `SessionStart` Hooks (Settings menu)
 
-Run `keasy hint` from a `SessionStart` hook — it prints **nothing** (0 tokens) when inside an established repo/project, and only emits a tiny 1-line nudge in scratch/home/no-project sessions:
+Open **`…` → `Settings…`** (`⌘,`) to detect installed agent harnesses and install their native lifecycle hooks in one click — without modifying `CLAUDE.md`, `AGENTS.md`, or `GEMINI.md`:
+
+| Harness | Native mechanism |
+| --- | --- |
+| **Claude Code** | `SessionStart` hook in `~/.claude/settings.json` |
+| **Codex** | `SessionStart` hook in `~/.codex/hooks.json` (trust once via `/hooks`) |
+| **Antigravity** | `SessionStart` hook in `~/.gemini/config/hooks.json` (`keasy hint --json`) |
+| **OpenCode** | Global plugin `~/.config/opencode/plugins/keasy.js` (`session.created`) |
+| **OMP** | Global extension `~/.omp/agent/extensions/keasy.ts` (`session_start`) |
+| **T3 Code** | Inherits Claude Code / Codex hooks automatically |
+
+`keasy hint` prints **nothing** (0 tokens; `{}` in `--json` mode) when inside an established repo/project, and only emits a tiny 1-line nudge in scratch/home/no-project sessions:
 
 ```text
 Ignore if irrelevant. If you establish a working dir, run: keasy dir <path>
-```
-
-Example for `~/.claude/settings.json`:
-
-```json
-{
-  "hooks": {
-    "SessionStart": [
-      {
-        "matcher": "",
-        "hooks": [{ "type": "command", "command": "keasy hint" }]
-      }
-    ]
-  }
-}
 ```
 
 When the agent calls `keasy dir <path>`, keasy immediately tracks that directory for the app/session (without needing to reopen or restart anything).

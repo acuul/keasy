@@ -76,7 +76,7 @@ enum KeasyCLI {
         var i = 0
         while i < args.count {
             let a = args[i]
-            if a == "--clear" || a == "--force" {
+            if a == "--clear" || a == "--force" || a == "--json" {
                 boolFlags.insert(String(a.dropFirst(2)))
                 i += 1
             } else if a.hasPrefix("--"), i + 1 < args.count {
@@ -175,11 +175,52 @@ enum KeasyCLI {
         print("ok")
     }
 
-    /// SessionStart hook output: 0 bytes in real projects, ultra-minimal 14-word hint in no-project/scratch sessions.
+    /// SessionStart hook output: 0 tokens in real projects, ultra-minimal 14-word hint in no-project/scratch sessions.
+    /// Pass `--json` for Antigravity's protojson `hooks.json` contract (`{"injectSteps":[...]}` or `{}`).
     private static func handleHint(_ args: [String]) {
         let (_, flags, boolFlags) = parseArgs(args)
-        let cwd = resolveProjectPath(flags["project"])
-        if boolFlags.contains("force") || isNoProjectDir(cwd) {
+        let useJSON = boolFlags.contains("json")
+        let force = boolFlags.contains("force")
+
+        var cwd = flags["project"]
+        var hasExplicitEmptyWorkspace = false
+
+        // Read stdin JSON payload if piped (Antigravity passes `workspacePaths` / `cwd`; Codex passes `cwd`).
+        if cwd == nil, isatty(STDIN_FILENO) == 0 {
+            let data = FileHandle.standardInput.readDataToEndOfFile()
+            if !data.isEmpty,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let ws = obj["workspacePaths"] as? [String] {
+                    if let first = ws.first(where: { !$0.isEmpty }) {
+                        cwd = first
+                    } else {
+                        hasExplicitEmptyWorkspace = true
+                    }
+                }
+                if cwd == nil, let payloadCwd = obj["cwd"] as? String, !payloadCwd.isEmpty {
+                    cwd = payloadCwd
+                }
+            }
+        }
+
+        let resolvedPath = resolveProjectPath(cwd)
+        let shouldHint = force || hasExplicitEmptyWorkspace || isNoProjectDir(resolvedPath)
+
+        if useJSON {
+            if shouldHint {
+                let payload: [String: Any] = [
+                    "injectSteps": [
+                        ["systemMessage": ["systemMessage": hintLine]]
+                    ]
+                ]
+                if let out = try? JSONSerialization.data(withJSONObject: payload),
+                   let str = String(data: out, encoding: .utf8) {
+                    print(str)
+                    return
+                }
+            }
+            print("{}")
+        } else if shouldHint {
             print(hintLine)
         }
     }

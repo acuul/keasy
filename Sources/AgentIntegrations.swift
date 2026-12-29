@@ -11,31 +11,33 @@ struct AgentIntegrationStatus: Identifiable {
     let canToggleDirectly: Bool
 }
 
+/// Manages native lifecycle hooks / plugins / extensions for every supported agent harness.
+/// Never modifies user instruction files (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`).
 enum AgentIntegrations {
-    private static let startMarker = "<!-- keasy -->"
-    private static let endMarker = "<!-- /keasy -->"
-    private static let instructionLine = "Missing env key? Run `keasy ask KEY \"Service -> Menu\" \"https://...\"`. No-project session and established a working dir? Run `keasy dir <path>`."
-
-    private static var managedBlock: String {
-        "\(startMarker)\n\(instructionLine)\n\(endMarker)"
-    }
-
     private static var home: String {
         FileManager.default.homeDirectoryForCurrentUser.path
     }
 
     private static var fm: FileManager { FileManager.default }
 
+    // MARK: - Paths
+
+    private static var claudeSettingsPath: String { "\(home)/.claude/settings.json" }
+    private static var codexHooksPath: String { "\(home)/.codex/hooks.json" }
+    private static var antigravityHooksPath: String { "\(home)/.gemini/config/hooks.json" }
+    private static var opencodePluginPath: String { "\(home)/.config/opencode/plugins/keasy.js" }
+    private static var ompExtensionPath: String { "\(home)/.omp/agent/extensions/keasy.ts" }
+
     // MARK: - Detection
 
     static func installedStatuses() -> [AgentIntegrationStatus] {
         var result: [AgentIntegrationStatus] = []
 
-        // 1. Claude Code (official SessionStart hook in ~/.claude/settings.json)
+        // 1. Claude Code — native SessionStart hook in ~/.claude/settings.json
         let claudeInstalled = isAppInstalled(bundleID: "com.anthropic.claudefordesktop", path: "/Applications/Claude.app")
             || fm.fileExists(atPath: "\(home)/.claude")
             || fm.fileExists(atPath: "\(home)/.local/bin/claude")
-        let claudeConfigured = isClaudeHookInstalled()
+        let claudeConfigured = isJSONHookInstalled(at: claudeSettingsPath, command: "keasy hint")
         if claudeInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .claudeCode,
@@ -48,73 +50,73 @@ enum AgentIntegrations {
             ))
         }
 
-        // 2. Codex (~/.codex/AGENTS.md)
+        // 2. Codex — native SessionStart hook in ~/.codex/hooks.json (trust once via /hooks)
         let codexInstalled = isAppInstalled(bundleID: "com.openai.codex", path: "/Applications/Codex.app")
             || fm.fileExists(atPath: "\(home)/.codex")
             || fm.fileExists(atPath: "\(home)/.local/bin/codex")
-        let codexConfigured = hasManagedBlock(at: "\(home)/.codex/AGENTS.md")
+        let codexConfigured = isJSONHookInstalled(at: codexHooksPath, command: "keasy hint")
         if codexInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .codex,
                 id: "codex",
                 name: "Codex",
-                subtitle: "~/.codex/AGENTS.md",
+                subtitle: "hooks.json (trust via /hooks)",
                 isInstalled: true,
                 isConfigured: codexConfigured,
                 canToggleDirectly: true
             ))
         }
 
-        // 3. Antigravity (~/.gemini/GEMINI.md)
+        // 3. Antigravity — native SessionStart hook in ~/.gemini/config/hooks.json
         let agyInstalled = isAppInstalled(bundleID: "com.google.antigravity", path: "/Applications/Antigravity.app")
             || fm.fileExists(atPath: "\(home)/.gemini/antigravity")
-        let agyConfigured = hasManagedBlock(at: "\(home)/.gemini/GEMINI.md")
+        let agyConfigured = isAntigravityHookInstalled()
         if agyInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .antigravity,
                 id: "antigravity",
                 name: "Antigravity",
-                subtitle: "~/.gemini/GEMINI.md",
+                subtitle: "config/hooks.json",
                 isInstalled: true,
                 isConfigured: agyConfigured,
                 canToggleDirectly: true
             ))
         }
 
-        // 4. OpenCode (~/.config/opencode/AGENTS.md)
+        // 4. OpenCode — global plugin in ~/.config/opencode/plugins/keasy.js
         let opencodeInstalled = isAppInstalled(bundleID: "ai.opencode.desktop", path: "/Applications/OpenCode.app")
             || fm.fileExists(atPath: "\(home)/Library/Application Support/ai.opencode.desktop")
             || fm.fileExists(atPath: "\(home)/.config/opencode")
-        let opencodeConfigured = hasManagedBlock(at: "\(home)/.config/opencode/AGENTS.md")
+        let opencodeConfigured = fm.fileExists(atPath: opencodePluginPath)
         if opencodeInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .opencode,
                 id: "opencode",
                 name: "OpenCode",
-                subtitle: "~/.config/opencode/AGENTS.md",
+                subtitle: "plugins/keasy.js",
                 isInstalled: true,
                 isConfigured: opencodeConfigured,
                 canToggleDirectly: true
             ))
         }
 
-        // 5. OMP (~/.omp/agent/AGENTS.md)
+        // 5. OMP — global extension in ~/.omp/agent/extensions/keasy.ts
         let ompInstalled = fm.fileExists(atPath: "\(home)/.omp")
             || fm.fileExists(atPath: "\(home)/.local/bin/omp")
-        let ompConfigured = hasManagedBlock(at: "\(home)/.omp/agent/AGENTS.md")
+        let ompConfigured = fm.fileExists(atPath: ompExtensionPath)
         if ompInstalled {
             result.append(AgentIntegrationStatus(
                 kind: .omp,
                 id: "omp",
                 name: "OMP",
-                subtitle: "~/.omp/agent/AGENTS.md",
+                subtitle: "extensions/keasy.ts",
                 isInstalled: true,
                 isConfigured: ompConfigured,
                 canToggleDirectly: true
             ))
         }
 
-        // 6. T3 Code (inherits Claude Code & Codex hooks automatically)
+        // 6. T3 Code — inherits Claude Code & Codex SessionStart hooks automatically
         let t3Installed = isAppInstalled(bundleID: "com.t3tools.t3code", path: "/Applications/T3 Code.app")
             || fm.fileExists(atPath: "\(home)/.t3")
         if t3Installed {
@@ -143,15 +145,15 @@ enum AgentIntegrations {
     static func install(id: String) throws {
         switch id {
         case "claude":
-            try setClaudeHook(enabled: true)
+            try setJSONSessionStartHook(at: claudeSettingsPath, command: "keasy hint", matcher: "", enabled: true)
         case "codex":
-            try setManagedBlock(at: "\(home)/.codex/AGENTS.md", enabled: true)
+            try setJSONSessionStartHook(at: codexHooksPath, command: "keasy hint", matcher: "startup", enabled: true)
         case "antigravity":
-            try setManagedBlock(at: "\(home)/.gemini/GEMINI.md", enabled: true)
+            try setAntigravityHook(enabled: true)
         case "opencode":
-            try setManagedBlock(at: "\(home)/.config/opencode/AGENTS.md", enabled: true)
+            try setOpenCodePlugin(enabled: true)
         case "omp":
-            try setManagedBlock(at: "\(home)/.omp/agent/AGENTS.md", enabled: true)
+            try setOMPExtension(enabled: true)
         default:
             break
         }
@@ -160,26 +162,24 @@ enum AgentIntegrations {
     static func remove(id: String) throws {
         switch id {
         case "claude":
-            try setClaudeHook(enabled: false)
+            try setJSONSessionStartHook(at: claudeSettingsPath, command: "keasy hint", matcher: "", enabled: false)
         case "codex":
-            try setManagedBlock(at: "\(home)/.codex/AGENTS.md", enabled: false)
+            try setJSONSessionStartHook(at: codexHooksPath, command: "keasy hint", matcher: "startup", enabled: false)
         case "antigravity":
-            try setManagedBlock(at: "\(home)/.gemini/GEMINI.md", enabled: false)
+            try setAntigravityHook(enabled: false)
         case "opencode":
-            try setManagedBlock(at: "\(home)/.config/opencode/AGENTS.md", enabled: false)
+            try setOpenCodePlugin(enabled: false)
         case "omp":
-            try setManagedBlock(at: "\(home)/.omp/agent/AGENTS.md", enabled: false)
+            try setOMPExtension(enabled: false)
         default:
             break
         }
     }
 
-    // MARK: - Claude Code JSON Hook
+    // MARK: - Claude Code & Codex (`hooks.SessionStart` JSON)
 
-    private static var claudeSettingsPath: String { "\(home)/.claude/settings.json" }
-
-    private static func isClaudeHookInstalled() -> Bool {
-        guard let data = fm.contents(atPath: claudeSettingsPath),
+    private static func isJSONHookInstalled(at path: String, command: String) -> Bool {
+        guard let data = fm.contents(atPath: path),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let hooks = root["hooks"] as? [String: Any],
               let sessionStart = hooks["SessionStart"] as? [[String: Any]] else {
@@ -187,16 +187,16 @@ enum AgentIntegrations {
         }
         return sessionStart.contains { entry in
             guard let list = entry["hooks"] as? [[String: Any]] else { return false }
-            return list.contains { ($0["command"] as? String)?.trimmingCharacters(in: .whitespaces) == "keasy hint" }
+            return list.contains { ($0["command"] as? String)?.trimmingCharacters(in: .whitespaces) == command }
         }
     }
 
-    private static func setClaudeHook(enabled: Bool) throws {
-        let url = URL(fileURLWithPath: claudeSettingsPath)
+    private static func setJSONSessionStartHook(at path: String, command: String, matcher: String, enabled: Bool) throws {
+        let url = URL(fileURLWithPath: path)
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         var root: [String: Any] = [:]
-        if let data = fm.contents(atPath: claudeSettingsPath),
+        if let data = fm.contents(atPath: path),
            let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             root = parsed
         }
@@ -205,16 +205,16 @@ enum AgentIntegrations {
         var sessionStart = (hooks["SessionStart"] as? [[String: Any]]) ?? []
 
         if enabled {
-            if !isClaudeHookInstalled() {
+            if !isJSONHookInstalled(at: path, command: command) {
                 sessionStart.append([
-                    "matcher": "",
-                    "hooks": [["type": "command", "command": "keasy hint"]]
+                    "matcher": matcher,
+                    "hooks": [["type": "command", "command": command]]
                 ])
             }
         } else {
             sessionStart.removeAll { entry in
                 guard let list = entry["hooks"] as? [[String: Any]] else { return false }
-                return list.contains { ($0["command"] as? String)?.trimmingCharacters(in: .whitespaces) == "keasy hint" }
+                return list.contains { ($0["command"] as? String)?.trimmingCharacters(in: .whitespaces) == command }
             }
         }
 
@@ -230,52 +230,128 @@ enum AgentIntegrations {
             root["hooks"] = hooks
         }
 
-        let out = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
-        var finalData = out
-        finalData.append(0x0A)
-        try finalData.write(to: url, options: .atomic)
+        if root.isEmpty && !enabled {
+            try? fm.removeItem(at: url)
+            return
+        }
+
+        var out = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        out.append(0x0A)
+        try out.write(to: url, options: .atomic)
     }
 
-    // MARK: - Markdown Instruction Blocks
+    // MARK: - Antigravity (`~/.gemini/config/hooks.json`)
 
-    private static func hasManagedBlock(at path: String) -> Bool {
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return false }
-        return text.contains(startMarker) && text.contains(endMarker)
+    private static func isAntigravityHookInstalled() -> Bool {
+        guard let data = fm.contents(atPath: antigravityHooksPath),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let keasy = root["keasy"] as? [String: Any],
+              let sessionStart = keasy["SessionStart"] as? [[String: Any]] else {
+            return false
+        }
+        return !sessionStart.isEmpty
     }
 
-    private static func setManagedBlock(at path: String, enabled: Bool) throws {
-        let url = URL(fileURLWithPath: path)
+    private static func setAntigravityHook(enabled: Bool) throws {
+        let url = URL(fileURLWithPath: antigravityHooksPath)
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-        let existing = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        var cleaned = stripManagedBlock(from: existing)
+        var root: [String: Any] = [:]
+        if let data = fm.contents(atPath: antigravityHooksPath),
+           let parsed = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            root = parsed
+        }
 
         if enabled {
-            cleaned = cleaned.trimmingCharacters(in: .newlines)
-            if cleaned.isEmpty {
-                cleaned = managedBlock + "\n"
-            } else {
-                cleaned = cleaned + "\n\n" + managedBlock + "\n"
-            }
-            try Data(cleaned.utf8).write(to: url, options: .atomic)
-        } else if fm.fileExists(atPath: path) {
-            let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                try? fm.removeItem(at: url)
-            } else {
-                try Data((trimmed + "\n").utf8).write(to: url, options: .atomic)
-            }
+            root["keasy"] = [
+                "SessionStart": [
+                    [
+                        "type": "command",
+                        "command": "keasy hint --json",
+                        "timeout": 5
+                    ]
+                ]
+            ]
+        } else {
+            root.removeValue(forKey: "keasy")
         }
+
+        if root.isEmpty && !enabled {
+            try? fm.removeItem(at: url)
+            return
+        }
+
+        var out = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+        out.append(0x0A)
+        try out.write(to: url, options: .atomic)
     }
 
-    private static func stripManagedBlock(from text: String) -> String {
-        guard let startRange = text.range(of: startMarker),
-              let endRange = text.range(of: endMarker, range: startRange.upperBound..<text.endIndex) else {
-            return text
+    // MARK: - OpenCode (`~/.config/opencode/plugins/keasy.js`)
+
+    private static func setOpenCodePlugin(enabled: Bool) throws {
+        let url = URL(fileURLWithPath: opencodePluginPath)
+        if !enabled {
+            try? fm.removeItem(at: url)
+            return
         }
-        var result = text
-        result.removeSubrange(startRange.lowerBound..<endRange.upperBound)
-        return result.replacingOccurrences(of: "\n\n\n", with: "\n\n")
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let source = """
+        import { execFileSync } from "node:child_process";
+
+        // Managed by keasy — injects a 1-line hint only in no-project/scratch sessions.
+        export default async function keasyPlugin({ client, directory }) {
+          return {
+            event: async ({ event }) => {
+              if (event?.type !== "session.created") return;
+              try {
+                const args = directory ? ["hint", "--project", directory] : ["hint"];
+                const hint = execFileSync("keasy", args, { encoding: "utf8" }).trim();
+                if (!hint) return;
+                const sessionID = event?.properties?.id || event?.properties?.info?.id;
+                if (sessionID && client?.session?.prompt) {
+                  await client.session.prompt({
+                    sessionID,
+                    noReply: true,
+                    parts: [{ type: "text", text: hint }],
+                  });
+                }
+              } catch {}
+            },
+          };
+        }
+        """
+        try Data(source.utf8).write(to: url, options: .atomic)
+    }
+
+    // MARK: - OMP (`~/.omp/agent/extensions/keasy.ts`)
+
+    private static func setOMPExtension(enabled: Bool) throws {
+        let url = URL(fileURLWithPath: ompExtensionPath)
+        if !enabled {
+            try? fm.removeItem(at: url)
+            return
+        }
+        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let source = """
+        import { execFileSync } from "node:child_process";
+
+        // Managed by keasy — runs on session_start and emits a hint only in no-project/scratch sessions.
+        export default function (pi: any) {
+          pi.on("session_start", async (_event: any, ctx: any) => {
+            try {
+              const args = ctx?.cwd ? ["hint", "--project", ctx.cwd] : ["hint"];
+              const hint = execFileSync("keasy", args, { encoding: "utf8" }).trim();
+              if (!hint) return;
+              if (typeof pi.sendMessage === "function") {
+                pi.sendMessage({ customType: "keasy-hint", content: hint, display: false });
+              } else {
+                ctx?.ui?.notify?.(hint, "info");
+              }
+            } catch {}
+          });
+        }
+        """
+        try Data(source.utf8).write(to: url, options: .atomic)
     }
 
     private static func isAppInstalled(bundleID: String, path: String) -> Bool {
