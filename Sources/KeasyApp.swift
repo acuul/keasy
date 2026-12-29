@@ -319,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             shaft.stroke()
 
             if hasPendingBadge {
-                NSColor.systemOrange.setFill()
+                (isDark ? NSColor.white : NSColor.black).setFill()
                 let dot = NSBezierPath(ovalIn: NSRect(x: 12.8, y: 11.2, width: 4.8, height: 4.8))
                 dot.fill()
             }

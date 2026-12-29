@@ -2,14 +2,99 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Generates a crisp 1024x1024 macOS squircle app icon for keasy,
-// plus builds Resources/AppIcon.icns via iconutil.
+// Generates keasy's macOS squircle app icon matching the T3 Code monochrome theme:
+// - Pure jet-black squircle with subtle top bevel sheen
+// - Bold white-to-silver gradient key ring with 3 fanned keys
+// - Crisp white dot accent in the top-right corner
 
 let size: CGFloat = 1024
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let iconsetDir = root.appendingPathComponent("build/AppIcon.iconset")
 let icnsURL = root.appendingPathComponent("Resources/AppIcon.icns")
 let previewURL = root.appendingPathComponent("build/icon_preview.png")
+
+func drawKeyShape(
+    ringCenter: CGPoint,
+    angleRadians: CGFloat,
+    shaftLength: CGFloat,
+    shaftWidth: CGFloat,
+    headOuterRadius: CGFloat,
+    headHoleRadius: CGFloat,
+    tooth1Offset: CGFloat,
+    tooth1Len: CGFloat,
+    tooth2Offset: CGFloat,
+    tooth2Len: CGFloat,
+    toothWidth: CGFloat,
+    toothSide: CGFloat
+) -> CGMutablePath {
+    // Local space: key pivots from (0, 0) at the center of the hole in its head, hanging straight down (-Y).
+    let local = CGMutablePath()
+
+    // Shaft body (with rounded end tip)
+    let shaftRect = CGRect(
+        x: -shaftWidth / 2,
+        y: -headOuterRadius - shaftLength,
+        width: shaftWidth,
+        height: shaftLength + headOuterRadius * 0.45
+    )
+    local.addRoundedRect(in: shaftRect, cornerWidth: shaftWidth / 2, cornerHeight: shaftWidth / 2)
+
+    // Key teeth protruding cleanly to one side (+X or -X via toothSide)
+    let t1x: CGFloat = toothSide > 0 ? 0 : -(shaftWidth / 2 + tooth1Len)
+    local.addRoundedRect(
+        in: CGRect(x: t1x, y: -headOuterRadius - tooth1Offset, width: shaftWidth / 2 + tooth1Len, height: toothWidth),
+        cornerWidth: toothWidth / 2,
+        cornerHeight: toothWidth / 2
+    )
+
+    let t2x: CGFloat = toothSide > 0 ? 0 : -(shaftWidth / 2 + tooth2Len)
+    local.addRoundedRect(
+        in: CGRect(x: t2x, y: -headOuterRadius - tooth2Offset, width: shaftWidth / 2 + tooth2Len, height: toothWidth),
+        cornerWidth: toothWidth / 2,
+        cornerHeight: toothWidth / 2
+    )
+
+    // Key head disc (slightly elongated rounded shield/oval look)
+    local.addEllipse(in: CGRect(
+        x: -headOuterRadius,
+        y: -headOuterRadius,
+        width: headOuterRadius * 2,
+        height: headOuterRadius * 2
+    ))
+
+    // Transform into canvas space
+    var xform = CGAffineTransform(translationX: ringCenter.x, y: ringCenter.y)
+    xform = xform.rotated(by: angleRadians)
+    let transformed = CGMutablePath()
+    transformed.addPath(local, transform: xform)
+    return transformed
+}
+
+func makeKeyHolePath(ringCenter: CGPoint, angleRadians: CGFloat, holeRadius: CGFloat) -> CGPath {
+    let p = CGMutablePath()
+    p.addEllipse(in: CGRect(x: -holeRadius, y: -holeRadius, width: holeRadius * 2, height: holeRadius * 2))
+    var xform = CGAffineTransform(translationX: ringCenter.x, y: ringCenter.y).rotated(by: angleRadians)
+    return p.copy(using: &xform)!
+}
+
+func drawMetallicFill(cg: CGContext, path: CGPath, topY: CGFloat, bottomY: CGFloat) {
+    cg.saveGState()
+    cg.addPath(path)
+    cg.clip(using: .winding)
+    let colors = [
+        NSColor(white: 1.0, alpha: 1.0).cgColor,
+        NSColor(white: 0.90, alpha: 1.0).cgColor,
+        NSColor(white: 0.64, alpha: 1.0).cgColor
+    ] as CFArray
+    let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 0.42, 1.0])!
+    cg.drawLinearGradient(
+        grad,
+        start: CGPoint(x: 512, y: topY),
+        end: CGPoint(x: 512, y: bottomY),
+        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+    )
+    cg.restoreGState()
+}
 
 func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     let s = CGFloat(pixelSize)
@@ -34,131 +119,174 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     cg.clear(CGRect(x: 0, y: 0, width: s, height: s))
     cg.scaleBy(x: s / size, y: s / size)
 
-    // macOS standard icon inset (~100px padding on 1024 canvas for clean Dock grid shadow)
-    let cardRect = CGRect(x: 100, y: 100, width: 824, height: 824)
-    let cornerRadius: CGFloat = 185
+    // macOS squircle bounds matching T3 Code's exact silhouette
+    let cardRect = CGRect(x: 96, y: 96, width: 832, height: 832)
+    let cornerRadius: CGFloat = 190
+    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
 
-    // Subtle soft drop shadow beneath card
+    // Soft outer shadow
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -20), blur: 36, color: NSColor(white: 0, alpha: 0.42).cgColor)
-    let shadowPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-    cg.addPath(shadowPath)
-    cg.setFillColor(NSColor(red: 0.08, green: 0.085, blue: 0.10, alpha: 1.0).cgColor)
+    cg.setShadow(offset: CGSize(width: 0, height: -18), blur: 34, color: NSColor(white: 0, alpha: 0.45).cgColor)
+    cg.addPath(cardPath)
+    cg.setFillColor(NSColor.black.cgColor)
     cg.fillPath()
     cg.restoreGState()
 
-    // Clip to squircle rounded rect
-    let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+    // Clip to pure black squircle
     cg.saveGState()
     cg.addPath(cardPath)
     cg.clip()
 
-    // Rich dark obsidian-graphite vertical gradient
+    // Pure jet-black T3 Code base with very faint top-to-bottom depth
     let bgColors = [
-        NSColor(red: 0.16, green: 0.165, blue: 0.19, alpha: 1.0).cgColor,
-        NSColor(red: 0.075, green: 0.078, blue: 0.095, alpha: 1.0).cgColor
+        NSColor(white: 0.035, alpha: 1.0).cgColor,
+        NSColor(white: 0.0, alpha: 1.0).cgColor
     ] as CFArray
     let bgGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: bgColors, locations: [0.0, 1.0])!
-    cg.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
+    cg.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: cardRect.maxY), end: CGPoint(x: 512, y: cardRect.minY), options: [])
 
-    // Subtle ambient warm glow centered behind the key
-    let glowColors = [
-        NSColor(red: 1.0, green: 0.62, blue: 0.14, alpha: 0.24).cgColor,
-        NSColor(red: 1.0, green: 0.56, blue: 0.08, alpha: 0.0).cgColor
-    ] as CFArray
-    let glowGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: glowColors, locations: [0.0, 1.0])!
-    cg.drawRadialGradient(
-        glowGrad,
-        startCenter: CGPoint(x: 495, y: 520),
-        startRadius: 20,
-        endCenter: CGPoint(x: 495, y: 520),
-        endRadius: 360,
-        options: []
-    )
-
-    // Subtle crisp inner top edge sheen
-    let sheenRect = CGRect(x: 100, y: 560, width: 824, height: 364)
+    // Ultra-subtle top rim highlight (matches T3 Code's glass edge)
     let sheenColors = [
-        NSColor(white: 1.0, alpha: 0.075).cgColor,
+        NSColor(white: 1.0, alpha: 0.16).cgColor,
         NSColor(white: 1.0, alpha: 0.0).cgColor
     ] as CFArray
     let sheenGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: sheenColors, locations: [0.0, 1.0])!
-    cg.drawLinearGradient(sheenGrad, start: CGPoint(x: 512, y: sheenRect.maxY), end: CGPoint(x: 512, y: sheenRect.minY), options: [])
+    cg.drawLinearGradient(sheenGrad, start: CGPoint(x: 512, y: cardRect.maxY), end: CGPoint(x: 512, y: cardRect.maxY - 90), options: [])
 
-    // Draw crisp geometric horizontal key glyph matching keasy's menu bar icon
-    let keyPath = CGMutablePath()
-    let lineW: CGFloat = 54
-
-    // Ring (key head)
-    let ringCenter = CGPoint(x: 356, y: 512)
+    // Key ring geometry (3 keys fanned cleanly from a crisp circular keyring)
+    let ringCenter = CGPoint(x: 512, y: 696)
     let ringRadius: CGFloat = 108
-    keyPath.addEllipse(in: CGRect(
+    let ringThickness: CGFloat = 34
+
+    // 3 bold fanned keys hanging neatly from the bottom arc of the ring
+    let leftAnchor = CGPoint(x: ringCenter.x - 66, y: ringCenter.y - ringRadius + 10)
+    let rightAnchor = CGPoint(x: ringCenter.x + 66, y: ringCenter.y - ringRadius + 10)
+    let centerAnchor = CGPoint(x: ringCenter.x, y: ringCenter.y - ringRadius - 10)
+
+    let leftKey = drawKeyShape(
+        ringCenter: leftAnchor,
+        angleRadians: -0.60,
+        shaftLength: 276,
+        shaftWidth: 46,
+        headOuterRadius: 62,
+        headHoleRadius: 22,
+        tooth1Offset: 162,
+        tooth1Len: 48,
+        tooth2Offset: 236,
+        tooth2Len: 64,
+        toothWidth: 36,
+        toothSide: -1
+    )
+    let rightKey = drawKeyShape(
+        ringCenter: rightAnchor,
+        angleRadians: 0.60,
+        shaftLength: 276,
+        shaftWidth: 46,
+        headOuterRadius: 62,
+        headHoleRadius: 22,
+        tooth1Offset: 162,
+        tooth1Len: 48,
+        tooth2Offset: 236,
+        tooth2Len: 64,
+        toothWidth: 36,
+        toothSide: 1
+    )
+    let centerKey = drawKeyShape(
+        ringCenter: centerAnchor,
+        angleRadians: 0.0,
+        shaftLength: 310,
+        shaftWidth: 50,
+        headOuterRadius: 66,
+        headHoleRadius: 24,
+        tooth1Offset: 188,
+        tooth1Len: 54,
+        tooth2Offset: 266,
+        tooth2Len: 72,
+        toothWidth: 38,
+        toothSide: 1
+    )
+
+    // Draw side keys first (slightly dimmer silver for layered depth)
+    for (kPath, holeAnchor, angle) in [(leftKey, leftAnchor, CGFloat(-0.60)), (rightKey, rightAnchor, CGFloat(0.60))] {
+        cg.saveGState()
+        cg.addPath(kPath)
+        cg.clip(using: .winding)
+        let sideColors = [
+            NSColor(white: 0.90, alpha: 1.0).cgColor,
+            NSColor(white: 0.56, alpha: 1.0).cgColor
+        ] as CFArray
+        let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: sideColors, locations: [0.0, 1.0])!
+        cg.drawLinearGradient(grad, start: CGPoint(x: 512, y: 650), end: CGPoint(x: 512, y: 190), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        cg.restoreGState()
+
+        // Punched dark hole in key head
+        cg.saveGState()
+        cg.addPath(makeKeyHolePath(ringCenter: holeAnchor, angleRadians: angle, holeRadius: 22))
+        cg.setFillColor(NSColor.black.cgColor)
+        cg.fillPath()
+        cg.restoreGState()
+    }
+
+    // Center key with crisp black cutout outline so it cleanly separates over the side keys
+    cg.saveGState()
+    cg.addPath(centerKey)
+    cg.setStrokeColor(NSColor.black.cgColor)
+    cg.setLineWidth(24)
+    cg.setLineJoin(.round)
+    cg.strokePath()
+    cg.restoreGState()
+
+    drawMetallicFill(cg: cg, path: centerKey, topY: 740, bottomY: 180)
+    cg.saveGState()
+    cg.addPath(makeKeyHolePath(ringCenter: centerAnchor, angleRadians: 0, holeRadius: 24))
+    cg.setFillColor(NSColor.black.cgColor)
+    cg.fillPath()
+    cg.restoreGState()
+
+    // Key ring itself (stroked circle with clean black halo where it passes over keys)
+    let ringPath = CGMutablePath()
+    ringPath.addEllipse(in: CGRect(
         x: ringCenter.x - ringRadius,
         y: ringCenter.y - ringRadius,
         width: ringRadius * 2,
         height: ringRadius * 2
     ))
-
-    // Shaft
-    let shaftStartX = ringCenter.x + ringRadius
-    let shaftEndX: CGFloat = 768
-    let shaftY: CGFloat = 512
-    keyPath.move(to: CGPoint(x: shaftStartX, y: shaftY))
-    keyPath.addLine(to: CGPoint(x: shaftEndX, y: shaftY))
-
-    // Tooth 1 (inner, slightly shorter)
-    keyPath.move(to: CGPoint(x: 640, y: shaftY))
-    keyPath.addLine(to: CGPoint(x: 640, y: shaftY - 102))
-
-    // Tooth 2 (outer, slightly longer)
-    keyPath.move(to: CGPoint(x: 752, y: shaftY))
-    keyPath.addLine(to: CGPoint(x: 752, y: shaftY - 122))
-
-    // Convert stroke to filled outline so we can gradient-fill it with warm amber-gold
-    let strokedKey = keyPath.copy(
-        strokingWithWidth: lineW,
-        lineCap: .round,
-        lineJoin: .round,
-        miterLimit: 4
-    )
-
-    // Soft key drop shadow
+    let haloRing = ringPath.copy(strokingWithWidth: ringThickness + 22, lineCap: .round, lineJoin: .round, miterLimit: 4)
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -12), blur: 26, color: NSColor(red: 1.0, green: 0.55, blue: 0.05, alpha: 0.28).cgColor)
-    cg.addPath(strokedKey)
-    cg.setFillColor(NSColor(red: 1.0, green: 0.68, blue: 0.2, alpha: 1.0).cgColor)
+    cg.addPath(haloRing)
+    cg.setFillColor(NSColor.black.cgColor)
     cg.fillPath()
     cg.restoreGState()
 
-    // Gradient fill across the key glyph (luminous gold -> rich amber)
+    let strokedRing = ringPath.copy(strokingWithWidth: ringThickness, lineCap: .round, lineJoin: .round, miterLimit: 4)
     cg.saveGState()
-    cg.addPath(strokedKey)
-    cg.clip()
-    let keyColors = [
-        NSColor(red: 1.0, green: 0.88, blue: 0.56, alpha: 1.0).cgColor,
-        NSColor(red: 1.0, green: 0.66, blue: 0.18, alpha: 1.0).cgColor,
-        NSColor(red: 0.96, green: 0.50, blue: 0.08, alpha: 1.0).cgColor
+    cg.addPath(strokedRing)
+    cg.clip(using: .evenOdd)
+    let ringColors = [
+        NSColor(white: 1.0, alpha: 1.0).cgColor,
+        NSColor(white: 0.90, alpha: 1.0).cgColor,
+        NSColor(white: 0.68, alpha: 1.0).cgColor
     ] as CFArray
-    let keyGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: keyColors, locations: [0.0, 0.5, 1.0])!
+    let ringGrad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: ringColors, locations: [0.0, 0.45, 1.0])!
     cg.drawLinearGradient(
-        keyGrad,
-        start: CGPoint(x: 240, y: 660),
-        end: CGPoint(x: 780, y: 370),
-        options: []
+        ringGrad,
+        start: CGPoint(x: 512, y: ringCenter.y + ringRadius + ringThickness / 2),
+        end: CGPoint(x: 512, y: ringCenter.y - ringRadius - ringThickness / 2),
+        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     )
     cg.restoreGState()
 
-    // Crisp tiny status dot hint inside top-right corner (signature keasy accent)
+    // Crisp pure white dot (replaces the yellow dot)
     cg.saveGState()
-    let dotRect = CGRect(x: 750, y: 742, width: 62, height: 62)
-    cg.setShadow(offset: .zero, blur: 18, color: NSColor(red: 1.0, green: 0.62, blue: 0.1, alpha: 0.65).cgColor)
-    cg.setFillColor(NSColor(red: 1.0, green: 0.62, blue: 0.10, alpha: 1.0).cgColor)
+    let dotRect = CGRect(x: 758, y: 758, width: 54, height: 54)
+    cg.setShadow(offset: .zero, blur: 14, color: NSColor(white: 1.0, alpha: 0.35).cgColor)
+    cg.setFillColor(NSColor.white.cgColor)
     cg.fillEllipse(in: dotRect)
     cg.restoreGState()
 
-    // Hairline glass border around squircle
+    // Subtle crisp glass border around squircle (matching T3 Code)
     cg.addPath(cardPath)
-    cg.setStrokeColor(NSColor(white: 1.0, alpha: 0.14).cgColor)
+    cg.setStrokeColor(NSColor(white: 1.0, alpha: 0.16).cgColor)
     cg.setLineWidth(3.0)
     cg.strokePath()
 

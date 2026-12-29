@@ -248,12 +248,181 @@ private final class EnvFileRowView: NSView {
     }
 }
 
+private final class GlowingKeyCTAButton: NSView {
+    private let gradientLayer = CAGradientLayer()
+    private let glossLayer = CAGradientLayer()
+    private let borderLayer = CALayer()
+    private let iconView = NSImageView()
+    private var trackingArea: NSTrackingArea?
+    private var isHovered = false { didSet { updateInteractionState(animated: true) } }
+    private var isPressed = false { didSet { updateInteractionState(animated: true) } }
+
+    var isExpanded: Bool = false { didSet { updateIcon() } }
+    var onClick: (() -> Void)?
+
+    private var layersConfigured = false
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel("Get key")
+
+        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
+        iconView.contentTintColor = NSColor(red: 0.14, green: 0.07, blue: 0.0, alpha: 0.94)
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 28),
+            heightAnchor.constraint(equalToConstant: 22),
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
+
+        updateIcon()
+        configureLayersIfNeeded()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func configureLayersIfNeeded() {
+        guard !layersConfigured, let rootLayer = self.layer else { return }
+        layersConfigured = true
+
+        rootLayer.cornerRadius = 6.5
+        rootLayer.masksToBounds = false
+        rootLayer.shadowColor = NSColor(red: 1.0, green: 0.62, blue: 0.08, alpha: 1.0).cgColor
+        rootLayer.shadowOffset = CGSize(width: 0, height: -1)
+        rootLayer.shadowRadius = 7
+        rootLayer.shadowOpacity = 0.58
+
+        gradientLayer.cornerRadius = 6.5
+        gradientLayer.colors = [
+            NSColor(red: 1.0, green: 0.88, blue: 0.36, alpha: 1.0).cgColor,
+            NSColor(red: 1.0, green: 0.66, blue: 0.12, alpha: 1.0).cgColor,
+            NSColor(red: 0.94, green: 0.45, blue: 0.04, alpha: 1.0).cgColor
+        ]
+        gradientLayer.locations = [0.0, 0.55, 1.0]
+        gradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+        gradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
+        rootLayer.insertSublayer(gradientLayer, at: 0)
+
+        glossLayer.cornerRadius = 6.5
+        glossLayer.colors = [
+            NSColor(white: 1.0, alpha: 0.56).cgColor,
+            NSColor(white: 1.0, alpha: 0.0).cgColor
+        ]
+        glossLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
+        glossLayer.endPoint = CGPoint(x: 0.5, y: 0.42)
+        rootLayer.insertSublayer(glossLayer, above: gradientLayer)
+
+        borderLayer.cornerRadius = 6.5
+        borderLayer.borderWidth = 0.75
+        borderLayer.borderColor = NSColor(white: 1.0, alpha: 0.52).cgColor
+        rootLayer.insertSublayer(borderLayer, above: glossLayer)
+
+        startGlowPulse()
+    }
+
+    override func layout() {
+        super.layout()
+        configureLayersIfNeeded()
+        gradientLayer.frame = bounds
+        glossLayer.frame = bounds
+        borderLayer.frame = bounds
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea { removeTrackingArea(existing) }
+        let area = NSTrackingArea(
+            rect: bounds,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        isPressed = true
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        isPressed = false
+        if inside { onClick?() }
+    }
+
+    private func updateIcon() {
+        let sym = isExpanded ? "chevron.up" : "arrow.up.right"
+        iconView.image = NSImage(systemSymbolName: sym, accessibilityDescription: isExpanded ? "Hide guide" : "Get key")
+    }
+
+    private func startGlowPulse() {
+        let pulse = CABasicAnimation(keyPath: "shadowOpacity")
+        pulse.fromValue = 0.36
+        pulse.toValue = 0.80
+        pulse.duration = 1.6
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer?.add(pulse, forKey: "glowPulse")
+    }
+
+    private func updateInteractionState(animated: Bool) {
+        guard let rootLayer = layer else { return }
+        let scale: CGFloat = isPressed ? 0.92 : (isHovered ? 1.10 : 1.0)
+        let targetRadius: CGFloat = isPressed ? 4 : (isHovered ? 11 : 7)
+
+        let apply = {
+            let cx = self.bounds.midX
+            let cy = self.bounds.midY
+            var t = CATransform3DIdentity
+            t = CATransform3DTranslate(t, cx, cy, 0)
+            t = CATransform3DScale(t, scale, scale, 1.0)
+            t = CATransform3DTranslate(t, -cx, -cy, 0)
+            rootLayer.transform = t
+            rootLayer.shadowRadius = targetRadius
+            self.glossLayer.opacity = self.isHovered ? 1.0 : 0.82
+        }
+
+        if animated {
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(0.14)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            apply()
+            CATransaction.commit()
+        } else {
+            apply()
+        }
+    }
+}
+
 private final class EnvKeyValueRowView: NSView, NSTextFieldDelegate {
     let lineIndex: Int
     let keyField = PaddedTextField()
     private let plainValueField = PaddedTextField()
     private let secureValueField = PaddedSecureTextField()
-    private let flagButton = NSButton()
+    private let flagButton = GlowingKeyCTAButton()
     private let deleteButton = NSButton()
     private let guideBox = NSView()
     private let guideTextLabel = NSTextField(wrappingLabelWithString: "")
@@ -295,15 +464,12 @@ private final class EnvKeyValueRowView: NSView, NSTextFieldDelegate {
         configureInput(plainValueField, font: monoVal, placeholder: "value", value: value)
         configureInput(secureValueField, font: monoVal, placeholder: "value", value: value)
 
-        flagButton.image = NSImage(systemSymbolName: "exclamationmark.circle.fill", accessibilityDescription: "Requested by agent")
-        flagButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
-        flagButton.isBordered = false
-        flagButton.contentTintColor = .systemOrange
         flagButton.isHidden = (keyRequest == nil)
-        flagButton.toolTip = keyRequest.map { "\($0.agent) needs this key — click for setup guide" }
-        flagButton.target = self
-        flagButton.action = #selector(handleFlagClick)
-        flagButton.translatesAutoresizingMaskIntoConstraints = false
+        flagButton.isExpanded = isGuideExpanded
+        flagButton.toolTip = keyRequest.map { "\($0.agent) needs this key" }
+        flagButton.onClick = { [weak self] in
+            self?.handleFlagClick()
+        }
 
         deleteButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Delete variable")
         deleteButton.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
@@ -378,10 +544,8 @@ private final class EnvKeyValueRowView: NSView, NSTextFieldDelegate {
             secureValueField.centerYAnchor.constraint(equalTo: plainValueField.centerYAnchor),
             secureValueField.heightAnchor.constraint(equalTo: plainValueField.heightAnchor),
 
-            flagButton.trailingAnchor.constraint(equalTo: deleteButton.leadingAnchor, constant: -2),
+            flagButton.trailingAnchor.constraint(equalTo: deleteButton.leadingAnchor, constant: -4),
             flagButton.centerYAnchor.constraint(equalTo: keyField.centerYAnchor),
-            flagButton.widthAnchor.constraint(equalToConstant: 18),
-            flagButton.heightAnchor.constraint(equalToConstant: 18),
 
             deleteButton.trailingAnchor.constraint(equalTo: trailingAnchor),
             deleteButton.centerYAnchor.constraint(equalTo: keyField.centerYAnchor),
@@ -409,6 +573,7 @@ private final class EnvKeyValueRowView: NSView, NSTextFieldDelegate {
 
     private func updateGuideVisibility() {
         let shouldShow = isGuideExpanded && keyRequest != nil
+        flagButton.isExpanded = shouldShow
         guideBox.isHidden = !shouldShow
         if shouldShow {
             let hasLink = (keyRequest?.displayURL != nil)
