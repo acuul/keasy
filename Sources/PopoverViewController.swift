@@ -249,9 +249,6 @@ private final class EnvFileRowView: NSView {
 }
 
 private final class GlowingKeyCTAButton: NSView {
-    private let gradientLayer = CAGradientLayer()
-    private let glossLayer = CAGradientLayer()
-    private let borderLayer = CALayer()
     private let iconView = NSImageView()
     private var trackingArea: NSTrackingArea?
     private var isHovered = false { didSet { updateInteractionState(animated: true) } }
@@ -271,7 +268,7 @@ private final class GlowingKeyCTAButton: NSView {
         setAccessibilityLabel("Get key")
 
         iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
-        iconView.contentTintColor = NSColor(red: 0.14, green: 0.07, blue: 0.0, alpha: 0.94)
+        iconView.contentTintColor = .black
         iconView.imageScaling = .scaleProportionallyDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
@@ -292,48 +289,14 @@ private final class GlowingKeyCTAButton: NSView {
     private func configureLayersIfNeeded() {
         guard !layersConfigured, let rootLayer = self.layer else { return }
         layersConfigured = true
-
-        rootLayer.cornerRadius = 6.5
+        rootLayer.cornerRadius = 6
+        rootLayer.backgroundColor = NSColor(red: 1.0, green: 0.70, blue: 0.12, alpha: 1.0).cgColor
         rootLayer.masksToBounds = false
-        rootLayer.shadowColor = NSColor(red: 1.0, green: 0.62, blue: 0.08, alpha: 1.0).cgColor
-        rootLayer.shadowOffset = CGSize(width: 0, height: -1)
-        rootLayer.shadowRadius = 7
-        rootLayer.shadowOpacity = 0.58
-
-        gradientLayer.cornerRadius = 6.5
-        gradientLayer.colors = [
-            NSColor(red: 1.0, green: 0.88, blue: 0.36, alpha: 1.0).cgColor,
-            NSColor(red: 1.0, green: 0.66, blue: 0.12, alpha: 1.0).cgColor,
-            NSColor(red: 0.94, green: 0.45, blue: 0.04, alpha: 1.0).cgColor
-        ]
-        gradientLayer.locations = [0.0, 0.55, 1.0]
-        gradientLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        gradientLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
-        rootLayer.insertSublayer(gradientLayer, at: 0)
-
-        glossLayer.cornerRadius = 6.5
-        glossLayer.colors = [
-            NSColor(white: 1.0, alpha: 0.56).cgColor,
-            NSColor(white: 1.0, alpha: 0.0).cgColor
-        ]
-        glossLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
-        glossLayer.endPoint = CGPoint(x: 0.5, y: 0.42)
-        rootLayer.insertSublayer(glossLayer, above: gradientLayer)
-
-        borderLayer.cornerRadius = 6.5
-        borderLayer.borderWidth = 0.75
-        borderLayer.borderColor = NSColor(white: 1.0, alpha: 0.52).cgColor
-        rootLayer.insertSublayer(borderLayer, above: glossLayer)
-
-        startGlowPulse()
     }
 
     override func layout() {
         super.layout()
         configureLayersIfNeeded()
-        gradientLayer.frame = bounds
-        glossLayer.frame = bounds
-        borderLayer.frame = bounds
     }
 
     override func resetCursorRects() {
@@ -377,21 +340,17 @@ private final class GlowingKeyCTAButton: NSView {
         iconView.image = NSImage(systemSymbolName: sym, accessibilityDescription: isExpanded ? "Hide guide" : "Get key")
     }
 
-    private func startGlowPulse() {
-        let pulse = CABasicAnimation(keyPath: "shadowOpacity")
-        pulse.fromValue = 0.36
-        pulse.toValue = 0.80
-        pulse.duration = 1.6
-        pulse.autoreverses = true
-        pulse.repeatCount = .infinity
-        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        layer?.add(pulse, forKey: "glowPulse")
-    }
-
     private func updateInteractionState(animated: Bool) {
         guard let rootLayer = layer else { return }
-        let scale: CGFloat = isPressed ? 0.92 : (isHovered ? 1.10 : 1.0)
-        let targetRadius: CGFloat = isPressed ? 4 : (isHovered ? 11 : 7)
+        let scale: CGFloat = isPressed ? 0.92 : (isHovered ? 1.08 : 1.0)
+        let bgColor: NSColor
+        if isPressed {
+            bgColor = NSColor(red: 0.92, green: 0.60, blue: 0.04, alpha: 1.0)
+        } else if isHovered {
+            bgColor = NSColor(red: 1.0, green: 0.78, blue: 0.28, alpha: 1.0)
+        } else {
+            bgColor = NSColor(red: 1.0, green: 0.70, blue: 0.12, alpha: 1.0)
+        }
 
         let apply = {
             let cx = self.bounds.midX
@@ -401,13 +360,12 @@ private final class GlowingKeyCTAButton: NSView {
             t = CATransform3DScale(t, scale, scale, 1.0)
             t = CATransform3DTranslate(t, -cx, -cy, 0)
             rootLayer.transform = t
-            rootLayer.shadowRadius = targetRadius
-            self.glossLayer.opacity = self.isHovered ? 1.0 : 0.82
+            rootLayer.backgroundColor = bgColor.cgColor
         }
 
         if animated {
             CATransaction.begin()
-            CATransaction.setAnimationDuration(0.14)
+            CATransaction.setAnimationDuration(0.12)
             CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
             apply()
             CATransaction.commit()
