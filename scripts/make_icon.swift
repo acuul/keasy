@@ -2,11 +2,10 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Abstract sculptural monochrome macOS app icon for keasy:
-// - Deep obsidian squircle with subtle top rim sheen
-// - Two diagonally sliced, offset opposing crescent arcs shaded in opposing
-//   pearl-white -> graphite gradients around a crisp negative-space slash
-// - One floating luminous monochrome sphere inside the tension
+// Sculptural monochrome macOS app icon for keasy:
+// - Deep obsidian squircle with hairline glass rim & subtle center halo
+// - Bold geometric lowercase/uppercase `k` split into three crisp planes
+//   with opposing pearl-white -> obsidian gradients and negative-space tension
 
 let size: CGFloat = 1024
 let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -55,7 +54,7 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     cg.addPath(cardPath)
     cg.clip()
 
-    // Deep subtle obsidian vertical gradient (near-black -> pure black)
+    // Deep obsidian vertical gradient
     let bgGrad = CGGradient(
         colorsSpace: rgb,
         colors: [
@@ -66,11 +65,11 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     )!
     cg.drawLinearGradient(bgGrad, start: CGPoint(x: 512, y: cardRect.maxY), end: CGPoint(x: 512, y: cardRect.minY), options: [])
 
-    // Subtle soft ambient monochrome halo behind center form
+    // Subtle soft ambient monochrome halo behind center mark (no center pinhole!)
     let haloGrad = CGGradient(
         colorsSpace: rgb,
         colors: [
-            NSColor(white: 1.0, alpha: 0.13).cgColor,
+            NSColor(white: 1.0, alpha: 0.12).cgColor,
             NSColor(white: 1.0, alpha: 0.0).cgColor
         ] as CFArray,
         locations: [0.0, 1.0]
@@ -80,75 +79,93 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
         startCenter: CGPoint(x: 512, y: 512),
         startRadius: 0,
         endCenter: CGPoint(x: 512, y: 512),
-        endRadius: 370,
+        endRadius: 360,
         options: [.drawsBeforeStartLocation]
     )
 
-    // Sculptural centerpiece: sliced torus rotated diagonally into two pure offset arcs
+    // Architectural geometric `k` composed of 3 razor-sharp planes with opposing B&W gradients
+    // Center bounding span roughly x: [298 .. 738], y: [256 .. 768]
+
+    // 1. Left vertical stem (tall bold slab, crisp white top -> dark graphite bottom)
+    let stemRect = CGRect(x: 300, y: 258, width: 122, height: 508)
+    let stemPath = CGPath(roundedRect: stemRect, cornerWidth: 16, cornerHeight: 16, transform: nil)
     cg.saveGState()
-    cg.translateBy(x: 512, y: 512)
-    cg.rotate(by: -0.62) // crisp ~-35.5° diagonal tension
-
-    let outerR: CGFloat = 286
-    let innerR: CGFloat = 136
-
-    // Build an annulus (ring) path
-    func makeRingPath(center: CGPoint) -> CGPath {
-        let p = CGMutablePath()
-        p.addEllipse(in: CGRect(x: center.x - outerR, y: center.y - outerR, width: outerR * 2, height: outerR * 2))
-        p.addEllipse(in: CGRect(x: center.x - innerR, y: center.y - innerR, width: innerR * 2, height: innerR * 2))
-        return p
-    }
-
-    // Top arc (shifted right along the cut axis)
-    cg.saveGState()
-    cg.clip(to: CGRect(x: -440, y: 16, width: 880, height: 440))
-    cg.addPath(makeRingPath(center: CGPoint(x: 34, y: 0)))
-    cg.clip(using: .evenOdd)
-
-    let topGrad = CGGradient(
+    cg.addPath(stemPath)
+    cg.clip()
+    let stemGrad = CGGradient(
         colorsSpace: rgb,
         colors: [
             NSColor(white: 1.0, alpha: 1.0).cgColor,
             NSColor(white: 0.78, alpha: 1.0).cgColor,
-            NSColor(white: 0.14, alpha: 1.0).cgColor
+            NSColor(white: 0.16, alpha: 1.0).cgColor
         ] as CFArray,
-        locations: [0.0, 0.48, 1.0]
+        locations: [0.0, 0.45, 1.0]
     )!
     cg.drawLinearGradient(
-        topGrad,
-        start: CGPoint(x: -240, y: 290),
-        end: CGPoint(x: 290, y: 16),
+        stemGrad,
+        start: CGPoint(x: stemRect.midX, y: stemRect.maxY),
+        end: CGPoint(x: stemRect.midX, y: stemRect.minY),
         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     )
     cg.restoreGState()
 
-    // Bottom arc (shifted left along the cut axis, opposing gradient polarity)
-    cg.saveGState()
-    cg.clip(to: CGRect(x: -440, y: -456, width: 880, height: 440))
-    cg.addPath(makeRingPath(center: CGPoint(x: -34, y: 0)))
-    cg.clip(using: .evenOdd)
+    // 2. Upper diagonal arm (clean sliced parallelogram separated by a crisp ~30px gap from stem)
+    let arm = CGMutablePath()
+    arm.move(to: CGPoint(x: 454, y: 492))      // inner-bottom corner (offset from stem!)
+    arm.addLine(to: CGPoint(x: 610, y: 766))   // top-left edge
+    arm.addLine(to: CGPoint(x: 742, y: 766))   // top-right edge
+    arm.addLine(to: CGPoint(x: 566, y: 492))   // outer-bottom edge (creates sharp diagonal notch)
+    arm.closeSubpath()
 
-    let botGrad = CGGradient(
+    cg.saveGState()
+    cg.addPath(arm)
+    cg.clip()
+    let armGrad = CGGradient(
         colorsSpace: rgb,
         colors: [
             NSColor(white: 1.0, alpha: 1.0).cgColor,
-            NSColor(white: 0.66, alpha: 1.0).cgColor,
-            NSColor(white: 0.10, alpha: 1.0).cgColor
+            NSColor(white: 0.68, alpha: 1.0).cgColor,
+            NSColor(white: 0.14, alpha: 1.0).cgColor
         ] as CFArray,
-        locations: [0.0, 0.48, 1.0]
+        locations: [0.0, 0.50, 1.0]
     )!
     cg.drawLinearGradient(
-        botGrad,
-        start: CGPoint(x: 240, y: -290),
-        end: CGPoint(x: -290, y: -16),
+        armGrad,
+        start: CGPoint(x: 730, y: 766),
+        end: CGPoint(x: 454, y: 492),
         options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
     )
     cg.restoreGState()
 
+    // 3. Lower diagonal leg (opposing bright bottom-right -> deep obsidian top-left!)
+    let leg = CGMutablePath()
+    leg.move(to: CGPoint(x: 472, y: 458))      // inner-top corner (clean horizontal cut gap below arm!)
+    leg.addLine(to: CGPoint(x: 586, y: 458))   // outer-top corner
+    leg.addLine(to: CGPoint(x: 744, y: 258))   // bottom-right corner
+    leg.addLine(to: CGPoint(x: 608, y: 258))   // bottom-left corner
+    leg.closeSubpath()
+
+    cg.saveGState()
+    cg.addPath(leg)
+    cg.clip()
+    let legGrad = CGGradient(
+        colorsSpace: rgb,
+        colors: [
+            NSColor(white: 1.0, alpha: 1.0).cgColor,
+            NSColor(white: 0.72, alpha: 1.0).cgColor,
+            NSColor(white: 0.12, alpha: 1.0).cgColor
+        ] as CFArray,
+        locations: [0.0, 0.45, 1.0]
+    )!
+    cg.drawLinearGradient(
+        legGrad,
+        start: CGPoint(x: 720, y: 258),
+        end: CGPoint(x: 472, y: 458),
+        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+    )
     cg.restoreGState()
 
-    // Crisp glass hairline border around squircle (matches T3 Code / Linear)
+    // Crisp hairline glass border around squircle (matches T3 Code / Linear)
     cg.addPath(cardPath)
     cg.setStrokeColor(NSColor(white: 1.0, alpha: 0.16).cgColor)
     cg.setLineWidth(3.0)
