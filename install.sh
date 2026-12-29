@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="${KEASY_REPO_URL:-https://github.com/ZeengFong/keasy.git}"
+REPO_URL="${KEASY_REPO_URL:-https://github.com/acuul/keasy.git}"
 INSTALL_APP="/Applications/keasy.app"
 INSTALL_CLI="$HOME/.local/bin/keasy"
 

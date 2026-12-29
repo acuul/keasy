@@ -41,13 +41,13 @@ Requires macOS 13+ and Xcode Command Line Tools (`swiftc`).
 ### One-line install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ZeengFong/keasy/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/acuul/keasy/main/install.sh | bash
 ```
 
 ### From source
 
 ```sh
-git clone https://github.com/ZeengFong/keasy.git
+git clone https://github.com/acuul/keasy.git
 cd keasy
 ./install.sh
 ```
