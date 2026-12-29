@@ -2,10 +2,9 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-// Flat monochrome macOS app icon for keasy (ZERO gradients):
-// - Pure black squircle matching T3 Code
-// - Bold flat white key ring sitting upper-left
-// - 3 larger flat white outlined keys fanned down-right (layered with black knockouts)
+// Iconic flat monochrome macOS app icon for keasy (ZERO gradients):
+// - Pure black squircle matching T3 Code's silhouette & hairline border
+// - Single bold geometric white key angled diagonally at 45°
 // - Crisp flat white dot in the top-right corner
 
 let size: CGFloat = 1024
@@ -13,70 +12,6 @@ let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
 let iconsetDir = root.appendingPathComponent("build/AppIcon.iconset")
 let icnsURL = root.appendingPathComponent("Resources/AppIcon.icns")
 let previewURL = root.appendingPathComponent("build/icon_preview.png")
-
-/// Creates a stroked key path in canvas space pivoting around its head-circle center.
-/// Local coordinates: head center at (0, 0), shaft extends straight along +X.
-func strokeKey(
-    cg: CGContext,
-    headCenter: CGPoint,
-    angleDegrees: CGFloat,
-    headRadius: CGFloat,
-    shaftLength: CGFloat,
-    tooth1Pos: CGFloat,
-    tooth1Len: CGFloat,
-    tooth2Pos: CGFloat,
-    tooth2Len: CGFloat,
-    toothDir: CGFloat,
-    lineWidth: CGFloat,
-    cutoutWidth: CGFloat
-) {
-    let rad = angleDegrees * .pi / 180.0
-    var xform = CGAffineTransform(translationX: headCenter.x, y: headCenter.y).rotated(by: rad)
-
-    let path = CGMutablePath()
-    // Key head ring (hollow circle, matching user's drawing)
-    path.addEllipse(in: CGRect(x: -headRadius, y: -headRadius, width: headRadius * 2, height: headRadius * 2))
-
-    // Shaft extending from right edge of key head
-    let shaftStartX = headRadius
-    let shaftEndX = headRadius + shaftLength
-    path.move(to: CGPoint(x: shaftStartX, y: 0))
-    path.addLine(to: CGPoint(x: shaftEndX, y: 0))
-
-    // Tooth 1
-    let t1x = headRadius + tooth1Pos
-    path.move(to: CGPoint(x: t1x, y: 0))
-    path.addLine(to: CGPoint(x: t1x, y: toothDir * tooth1Len))
-
-    // Tooth 2 (at tip)
-    let t2x = headRadius + tooth2Pos
-    path.move(to: CGPoint(x: t2x, y: 0))
-    path.addLine(to: CGPoint(x: t2x, y: toothDir * tooth2Len))
-
-    guard let worldPath = path.copy(using: &xform) else { return }
-
-    // Clean black knockout so overlapping keys and ring read sharply
-    if cutoutWidth > 0 {
-        cg.saveGState()
-        cg.addPath(worldPath)
-        cg.setStrokeColor(NSColor.black.cgColor)
-        cg.setLineWidth(lineWidth + cutoutWidth)
-        cg.setLineCap(.round)
-        cg.setLineJoin(.round)
-        cg.strokePath()
-        cg.restoreGState()
-    }
-
-    // Crisp flat white stroke
-    cg.saveGState()
-    cg.addPath(worldPath)
-    cg.setStrokeColor(NSColor.white.cgColor)
-    cg.setLineWidth(lineWidth)
-    cg.setLineCap(.round)
-    cg.setLineJoin(.round)
-    cg.strokePath()
-    cg.restoreGState()
-}
 
 func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     let s = CGFloat(pixelSize)
@@ -101,7 +36,7 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     cg.clear(CGRect(x: 0, y: 0, width: s, height: s))
     cg.scaleBy(x: s / size, y: s / size)
 
-    // macOS squircle matching T3 Code silhouette (flat pure black, zero gradients)
+    // macOS squircle matching T3 Code silhouette (pure flat black, zero gradients)
     let cardRect = CGRect(x: 96, y: 96, width: 832, height: 832)
     let cornerRadius: CGFloat = 190
     let cardPath = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
@@ -122,89 +57,74 @@ func renderIcon(pixelSize: Int) -> NSBitmapImageRep {
     cg.setFillColor(NSColor.black.cgColor)
     cg.fill(cardRect)
 
-    // Composition directly from user's sketch:
-    // Upper-left circular keyring + 3 LARGE keys fanned along bottom-right arc
-    let ringCenter = CGPoint(x: 386, y: 614)
-    let ringRadius: CGFloat = 154
-    let ringLineWidth: CGFloat = 34
-    let keyLineWidth: CGFloat = 32
-
-    // Key ring (drawn first, then keys overlay cleanly, then front arc weave optional)
-    let ringPath = CGMutablePath()
-    ringPath.addEllipse(in: CGRect(
-        x: ringCenter.x - ringRadius,
-        y: ringCenter.y - ringRadius,
-        width: ringRadius * 2,
-        height: ringRadius * 2
-    ))
+    // Single bold geometric key centered in canvas, angled -45° (head upper-left, blade lower-right)
     cg.saveGState()
-    cg.addPath(ringPath)
-    cg.setStrokeColor(NSColor.white.cgColor)
-    cg.setLineWidth(ringLineWidth)
-    cg.strokePath()
+    cg.translateBy(x: 522, y: 516)
+    cg.rotate(by: -CGFloat.pi / 4.0)
+
+    let headRadius: CGFloat = 148
+    let holeRadius: CGFloat = 62
+    let headCenterX: CGFloat = -168
+    let shaftWidth: CGFloat = 80
+    let shaftStartX: CGFloat = headCenterX + headRadius - 32
+    let shaftEndX: CGFloat = 286
+
+    let keyShape = CGMutablePath()
+    // Solid head circle
+    keyShape.addEllipse(in: CGRect(
+        x: headCenterX - headRadius,
+        y: -headRadius,
+        width: headRadius * 2,
+        height: headRadius * 2
+    ))
+    // Bold shaft with clean rounded outer-top corner flush with outer tooth
+    keyShape.addRoundedRect(
+        in: CGRect(x: shaftStartX, y: -shaftWidth / 2, width: shaftEndX - shaftStartX, height: shaftWidth),
+        cornerWidth: 22,
+        cornerHeight: 22
+    )
+    // Inner tooth
+    let toothW: CGFloat = 68
+    let tooth1X: CGFloat = 114
+    let tooth1H: CGFloat = 118
+    keyShape.addRoundedRect(
+        in: CGRect(x: tooth1X, y: -tooth1H, width: toothW, height: tooth1H + shaftWidth / 2 - 2),
+        cornerWidth: 22,
+        cornerHeight: 22
+    )
+    // Outer tooth flush with shaftEndX (114+68... 218+68 = 286)
+    let tooth2X: CGFloat = shaftEndX - toothW
+    let tooth2H: CGFloat = 148
+    keyShape.addRoundedRect(
+        in: CGRect(x: tooth2X, y: -tooth2H, width: toothW, height: tooth2H + shaftWidth / 2),
+        cornerWidth: 22,
+        cornerHeight: 22
+    )
+
+    // Solid flat white fill (non-zero winding so overlapping shapes fuse seamlessly)
+    cg.addPath(keyShape)
+    cg.setFillColor(NSColor.white.cgColor)
+    cg.fillPath(using: .winding)
+
+    // Clean punched keyhole inside head
+    cg.setFillColor(NSColor.black.cgColor)
+    cg.fillEllipse(in: CGRect(
+        x: headCenterX - holeRadius,
+        y: -holeRadius,
+        width: holeRadius * 2,
+        height: holeRadius * 2
+    ))
+
     cg.restoreGState()
 
-    // Key head centers perched right along the bottom-right rim of the keyring
-    // Larger keys relative to the ring, matching user's note!
-    let ringShiftY: CGFloat = 16
-    let bottomKeyCenter = CGPoint(x: 404, y: 422 + ringShiftY)
-    let midKeyCenter = CGPoint(x: 512, y: 472 + ringShiftY)
-    let topKeyCenter = CGPoint(x: 552, y: 570 + ringShiftY)
-
-    // Draw top-right key first (back), then bottom, then middle on top for balanced overlap
-    strokeKey(
-        cg: cg,
-        headCenter: topKeyCenter,
-        angleDegrees: -12,
-        headRadius: 68,
-        shaftLength: 192,
-        tooth1Pos: 118,
-        tooth1Len: 60,
-        tooth2Pos: 186,
-        tooth2Len: 80,
-        toothDir: -1,
-        lineWidth: keyLineWidth,
-        cutoutWidth: 26
-    )
-
-    strokeKey(
-        cg: cg,
-        headCenter: bottomKeyCenter,
-        angleDegrees: -64,
-        headRadius: 68,
-        shaftLength: 180,
-        tooth1Pos: 110,
-        tooth1Len: 58,
-        tooth2Pos: 174,
-        tooth2Len: 78,
-        toothDir: -1,
-        lineWidth: keyLineWidth,
-        cutoutWidth: 26
-    )
-
-    strokeKey(
-        cg: cg,
-        headCenter: midKeyCenter,
-        angleDegrees: -32,
-        headRadius: 72,
-        shaftLength: 196,
-        tooth1Pos: 120,
-        tooth1Len: 62,
-        tooth2Pos: 190,
-        tooth2Len: 82,
-        toothDir: -1,
-        lineWidth: keyLineWidth,
-        cutoutWidth: 28
-    )
-
-    // Flat pure white dot in top-right corner (zero glow, zero gradient)
+    // Crisp flat pure white dot in top-right corner
     cg.saveGState()
-    let dotRect = CGRect(x: 758, y: 758, width: 56, height: 56)
+    let dotRect = CGRect(x: 752, y: 752, width: 58, height: 58)
     cg.setFillColor(NSColor.white.cgColor)
     cg.fillEllipse(in: dotRect)
     cg.restoreGState()
 
-    // Crisp hairline border around pure black squircle
+    // Hairline glass border around pure black squircle (matching T3 Code)
     cg.addPath(cardPath)
     cg.setStrokeColor(NSColor(white: 1.0, alpha: 0.14).cgColor)
     cg.setLineWidth(3.0)
