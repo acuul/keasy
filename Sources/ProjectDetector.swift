@@ -19,6 +19,7 @@ final class ProjectDetector {
 
     private let home = FileManager.default.homeDirectoryForCurrentUser.path
     private let fm = FileManager.default
+    private let sessionStore = SessionDirStore()
     private var iconCache: [AppKind: NSImage] = [:]
 
     func appIcon(for kind: AppKind, size: NSSize = NSSize(width: 18, height: 18)) -> NSImage {
@@ -121,7 +122,16 @@ final class ProjectDetector {
         }
 
         if let detected = detected {
+            // If the app is in a "no project" / scratch / home directory and the agent registered a real dir via `keasy dir`, prefer it.
+            if isNoProjectPath(detected.path), let override = sessionStore.overridePath(for: kind) {
+                return makeProject(path: override, source: kind, detail: detected.detail)
+            }
             return detected
+        }
+
+        // If no project was detected at all, check if the agent called `keasy dir`.
+        if let override = sessionStore.overridePath(for: kind) {
+            return makeProject(path: override, source: kind, detail: windowTitle)
         }
 
         // Generic AX document fallback (for any app exposing file:// document URL; skip home dir)
@@ -130,6 +140,16 @@ final class ProjectDetector {
         }
 
         return nil
+    }
+
+    private func isNoProjectPath(_ path: String) -> Bool {
+        let lower = path.lowercased()
+        return path == home
+            || lower.contains("/.t3/scratch")
+            || lower.contains("/claude/scratch-workspaces")
+            || lower.contains("/documents/default project")
+            || lower.hasPrefix("/tmp")
+            || lower.hasPrefix("/private/tmp")
     }
 
     func detectFallbackProject() -> DetectedProject? {

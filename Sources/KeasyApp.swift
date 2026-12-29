@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private var activationObserver: NSObjectProtocol?
     private var reqUpdatedObserver: NSObjectProtocol?
     private var reqResolvedObserver: NSObjectProtocol?
+    private var sessionUpdatedObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMinimalEditMenu()
@@ -71,6 +72,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 self.popoverVC?.reloadPendingState()
             }
         }
+        sessionUpdatedObserver = dist.addObserver(
+            forName: KeasyIPC.sessionUpdatedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            if self?.popover?.isShown == true {
+                self?.refreshDetection()
+            }
+        }
 
         // Set notification delegate so clicking "[agent] is asking for a key" opens the target file.
         UNUserNotificationCenter.current().delegate = self
@@ -83,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let dist = DistributedNotificationCenter.default()
         if let obs = reqUpdatedObserver { dist.removeObserver(obs) }
         if let obs = reqResolvedObserver { dist.removeObserver(obs) }
+        if let obs = sessionUpdatedObserver { dist.removeObserver(obs) }
     }
 
     private func updateStatusIcon() {

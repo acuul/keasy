@@ -3,11 +3,56 @@ import Foundation
 enum KeasyIPC {
     static let requestUpdatedNotification = Notification.Name("local.keasy.requestUpdated")
     static let requestResolvedNotification = Notification.Name("local.keasy.requestResolved")
+    static let sessionUpdatedNotification = Notification.Name("local.keasy.sessionUpdated")
     static let requestsFileURL: URL = {
         let fm = FileManager.default
         let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport.appendingPathComponent("keasy/requests.json")
     }()
+    static let sessionsFileURL: URL = {
+        let fm = FileManager.default
+        let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport.appendingPathComponent("keasy/sessions.json")
+    }()
+}
+
+struct SessionDirOverride: Codable, Equatable {
+    let agent: String
+    let projectPath: String
+    let updatedAt: TimeInterval
+}
+
+final class SessionDirStore {
+    private let fm = FileManager.default
+    private let storageURL: URL
+    private(set) var overrides: [String: SessionDirOverride] = [:]
+
+    init(storageURL: URL = KeasyIPC.sessionsFileURL) {
+        self.storageURL = storageURL
+        reload()
+    }
+
+    @discardableResult
+    func reload() -> [String: SessionDirOverride] {
+        guard fm.fileExists(atPath: storageURL.path),
+              let data = try? Data(contentsOf: storageURL),
+              let decoded = try? JSONDecoder().decode([String: SessionDirOverride].self, from: data) else {
+            overrides = [:]
+            return [:]
+        }
+        overrides = decoded
+        return overrides
+    }
+
+    func overridePath(for kind: AppKind) -> String? {
+        reload()
+        guard let entry = overrides[kind.rawValue.lowercased()] else { return nil }
+        // Ignore stale overrides older than 24h or deleted paths.
+        guard Date().timeIntervalSince1970 - entry.updatedAt < 86_400 else { return nil }
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: entry.projectPath, isDirectory: &isDir), isDir.boolValue else { return nil }
+        return entry.projectPath
+    }
 }
 
 struct KeyRequest: Codable, Equatable, Identifiable {

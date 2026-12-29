@@ -1,9 +1,11 @@
 import Darwin
 import Foundation
 
-// Ultra-minimal 1-token CLI for agents to flag empty keys in keasy.
+// Ultra-minimal 1-token CLI for agents to interact with keasy.
 // Usage:
 //   keasy ask KEY ["Service -> Menu -> Settings"] [https://...] [--agent Name] [--file .env.local] [--project /path]
+//   keasy dir [path] [--agent Name] [--clear]
+//   keasy hint
 //   keasy done KEY [--file .env.local] [--project /path]
 //   keasy check KEY [--file .env.local] [--project /path]
 //   keasy list
@@ -19,20 +21,32 @@ private struct CLIKeyRequest: Codable {
     let createdAt: TimeInterval
 }
 
+private struct CLISessionDirOverride: Codable {
+    let agent: String
+    let projectPath: String
+    let updatedAt: TimeInterval
+}
+
 @main
 enum KeasyCLI {
     static let requestUpdatedNotification = Notification.Name("local.keasy.requestUpdated")
     static let requestResolvedNotification = Notification.Name("local.keasy.requestResolved")
+    static let sessionUpdatedNotification = Notification.Name("local.keasy.sessionUpdated")
 
-    static var requestsURL: URL {
+    static let hintLine = "Ignore if irrelevant. If you establish a working dir, run: keasy dir <path>"
+
+    static var supportDir: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("keasy/requests.json")
+            .appendingPathComponent("keasy")
     }
+
+    static var requestsURL: URL { supportDir.appendingPathComponent("requests.json") }
+    static var sessionsURL: URL { supportDir.appendingPathComponent("sessions.json") }
 
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         guard let cmd = args.first else {
-            fputs("usage: keasy ask KEY [\"A -> B\"] [url] | done KEY | check KEY | list\n", stderr)
+            fputs("usage: keasy ask KEY [\"A -> B\"] [url] | dir [path] | hint | done KEY | check KEY | list\n", stderr)
             exit(2)
         }
 
@@ -40,6 +54,10 @@ enum KeasyCLI {
         switch cmd {
         case "ask":
             handleAsk(rest)
+        case "dir":
+            handleDir(rest)
+        case "hint":
+            handleHint(rest)
         case "done", "clear":
             handleDone(rest)
         case "check":
@@ -47,18 +65,21 @@ enum KeasyCLI {
         case "list":
             handleList()
         default:
-            // Shorthand: `keasy KEY "A -> B" "https://..."` acts like `keasy ask ...`
             handleAsk(args)
         }
     }
 
-    private static func parseArgs(_ args: [String]) -> ([String], [String: String]) {
+    private static func parseArgs(_ args: [String]) -> ([String], [String: String], Set<String>) {
         var positional: [String] = []
         var flags: [String: String] = [:]
+        var boolFlags = Set<String>()
         var i = 0
         while i < args.count {
             let a = args[i]
-            if a.hasPrefix("--"), i + 1 < args.count {
+            if a == "--clear" || a == "--force" {
+                boolFlags.insert(String(a.dropFirst(2)))
+                i += 1
+            } else if a.hasPrefix("--"), i + 1 < args.count {
                 flags[String(a.dropFirst(2))] = args[i + 1]
                 i += 2
             } else {
@@ -66,11 +87,11 @@ enum KeasyCLI {
                 i += 1
             }
         }
-        return (positional, flags)
+        return (positional, flags, boolFlags)
     }
 
     private static func handleAsk(_ args: [String]) {
-        let (pos, flags) = parseArgs(args)
+        let (pos, flags, _) = parseArgs(args)
         guard let key = pos.first?.trimmingCharacters(in: .whitespaces), !key.isEmpty else {
             fputs("missing key\n", stderr)
             exit(2)
@@ -112,8 +133,86 @@ enum KeasyCLI {
         print("ok")
     }
 
+    /// Registers the active working directory for a session that started in "no project" / scratch.
+    private static func handleDir(_ args: [String]) {
+        let (pos, flags, boolFlags) = parseArgs(args)
+        let agent = flags["agent"] ?? detectAgentName()
+        let agentKey = agent.lowercased()
+        var sessions = loadSessions()
+
+        if boolFlags.contains("clear") {
+            sessions.removeValue(forKey: agentKey)
+            saveSessions(sessions)
+            DistributedNotificationCenter.default().postNotificationName(
+                sessionUpdatedNotification,
+                object: agentKey,
+                userInfo: nil,
+                deliverImmediately: true
+            )
+            print("ok")
+            return
+        }
+
+        let projectPath = resolveProjectPath(pos.first ?? flags["project"])
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: projectPath, isDirectory: &isDir), isDir.boolValue else {
+            fputs("not a directory: \(projectPath)\n", stderr)
+            exit(1)
+        }
+
+        sessions[agentKey] = CLISessionDirOverride(
+            agent: agent,
+            projectPath: projectPath,
+            updatedAt: Date().timeIntervalSince1970
+        )
+        saveSessions(sessions)
+        DistributedNotificationCenter.default().postNotificationName(
+            sessionUpdatedNotification,
+            object: agentKey,
+            userInfo: nil,
+            deliverImmediately: true
+        )
+        print("ok")
+    }
+
+    /// SessionStart hook output: 0 bytes in real projects, ultra-minimal 14-word hint in no-project/scratch sessions.
+    private static func handleHint(_ args: [String]) {
+        let (_, flags, boolFlags) = parseArgs(args)
+        let cwd = resolveProjectPath(flags["project"])
+        if boolFlags.contains("force") || isNoProjectDir(cwd) {
+            print(hintLine)
+        }
+    }
+
+    private static func isNoProjectDir(_ path: String) -> Bool {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let lower = path.lowercased()
+        if path == home || path == "/" { return true }
+        if lower.contains("/.t3/scratch") { return true }
+        if lower.contains("/claude/scratch-workspaces") { return true }
+        if lower.hasPrefix("/tmp") || lower.hasPrefix("/private/tmp") { return true }
+        if lower.contains("/.gemini/antigravity/brain") || lower.contains("/.gemini/antigravity/scratch") { return true }
+        if lower.contains("/documents/default project") { return true }
+
+        // If inside a real git repo or directory with .env*, treat as an established project.
+        var cursor = URL(fileURLWithPath: path)
+        while cursor.path != "/" && cursor.path != home {
+            if fm.fileExists(atPath: cursor.appendingPathComponent(".git").path)
+                || fm.fileExists(atPath: cursor.appendingPathComponent(".env").path)
+                || fm.fileExists(atPath: cursor.appendingPathComponent(".env.local").path)
+                || fm.fileExists(atPath: cursor.appendingPathComponent(".env.example").path) {
+                return false
+            }
+            let parent = cursor.deletingLastPathComponent()
+            if parent.path == cursor.path { break }
+            cursor = parent
+        }
+        return true
+    }
+
     private static func handleDone(_ args: [String]) {
-        let (pos, flags) = parseArgs(args)
+        let (pos, flags, _) = parseArgs(args)
         var list = loadRequests()
         if let key = pos.first {
             let projectPath = resolveProjectPath(flags["project"])
@@ -137,7 +236,7 @@ enum KeasyCLI {
     }
 
     private static func handleCheck(_ args: [String]) {
-        let (pos, flags) = parseArgs(args)
+        let (pos, flags, _) = parseArgs(args)
         guard let key = pos.first else { exit(2) }
         let projectPath = resolveProjectPath(flags["project"])
         let fileName = resolveFileName(flags["file"], projectPath: projectPath)
@@ -198,7 +297,6 @@ enum KeasyCLI {
         if env["OPENCODE"] != nil { return "OpenCode" }
         if env["OMP"] != nil { return "OMP" }
 
-        // Walk parent process chain briefly using proc_pidinfo / proc_pidpath
         var pid = getppid()
         var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         for _ in 0..<8 {
@@ -229,10 +327,24 @@ enum KeasyCLI {
     }
 
     private static func saveRequests(_ list: [CLIKeyRequest]) {
-        let dir = requestsURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
         if let data = try? JSONEncoder().encode(list) {
             try? data.write(to: requestsURL, options: .atomic)
+        }
+    }
+
+    private static func loadSessions() -> [String: CLISessionDirOverride] {
+        guard let data = try? Data(contentsOf: sessionsURL),
+              let decoded = try? JSONDecoder().decode([String: CLISessionDirOverride].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private static func saveSessions(_ map: [String: CLISessionDirOverride]) {
+        try? FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(map) {
+            try? data.write(to: sessionsURL, options: .atomic)
         }
     }
 }

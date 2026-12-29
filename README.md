@@ -66,6 +66,9 @@ cd keasy
 # Flag an empty key (prints "ok" — 1 token)
 keasy ask CLOUDFLARE_API_TOKEN "Cloudflare -> R2 -> Manage API Tokens" "https://dash.cloudflare.com/"
 
+# Register the active dir for a session that started in "no project" / scratch (prints "ok")
+keasy dir /path/to/project
+
 # Check whether a key is already set (exit 0 = set, 1 = empty)
 keasy check CLOUDFLARE_API_TOKEN
 
@@ -73,6 +76,31 @@ keasy check CLOUDFLARE_API_TOKEN
 keasy list
 keasy done CLOUDFLARE_API_TOKEN
 ```
+
+### No-project `SessionStart` hook
+
+Run `keasy hint` from a `SessionStart` hook — it prints **nothing** (0 tokens) when inside an established repo/project, and only emits a tiny 1-line nudge in scratch/home/no-project sessions:
+
+```text
+Ignore if irrelevant. If you establish a working dir, run: keasy dir <path>
+```
+
+Example for `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [{ "type": "command", "command": "keasy hint" }]
+      }
+    ]
+  }
+}
+```
+
+When the agent calls `keasy dir <path>`, keasy immediately tracks that directory for the app/session (without needing to reopen or restart anything).
 
 Optional flags: `--agent "Name"`, `--file .env.local`, `--project /path/to/repo`, `--url https://...`.
 
