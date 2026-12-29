@@ -257,6 +257,9 @@ private final class GlowingKeyCTAButton: NSView {
     var isExpanded: Bool = false { didSet { updateIcon() } }
     var onClick: (() -> Void)?
 
+    private static let baseColor = NSColor(red: 0.99, green: 0.76, blue: 0.14, alpha: 1.0)
+    private static let hoverColor = NSColor(red: 1.0, green: 0.84, blue: 0.28, alpha: 1.0)
+
     private var layersConfigured = false
 
     override init(frame frameRect: NSRect) {
@@ -268,7 +271,7 @@ private final class GlowingKeyCTAButton: NSView {
         setAccessibilityLabel("Get key")
 
         iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .bold)
-        iconView.contentTintColor = .black
+        iconView.contentTintColor = Self.baseColor
         iconView.imageScaling = .scaleProportionallyDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
@@ -289,9 +292,10 @@ private final class GlowingKeyCTAButton: NSView {
     private func configureLayersIfNeeded() {
         guard !layersConfigured, let rootLayer = self.layer else { return }
         layersConfigured = true
-        rootLayer.cornerRadius = 6
-        rootLayer.backgroundColor = NSColor(red: 1.0, green: 0.70, blue: 0.12, alpha: 1.0).cgColor
-        rootLayer.masksToBounds = false
+        rootLayer.cornerRadius = 5.5
+        rootLayer.borderWidth = 1.5
+        rootLayer.borderColor = Self.baseColor.cgColor
+        rootLayer.backgroundColor = NSColor.clear.cgColor
     }
 
     override func layout() {
@@ -342,15 +346,9 @@ private final class GlowingKeyCTAButton: NSView {
 
     private func updateInteractionState(animated: Bool) {
         guard let rootLayer = layer else { return }
-        let scale: CGFloat = isPressed ? 0.92 : (isHovered ? 1.08 : 1.0)
-        let bgColor: NSColor
-        if isPressed {
-            bgColor = NSColor(red: 0.92, green: 0.60, blue: 0.04, alpha: 1.0)
-        } else if isHovered {
-            bgColor = NSColor(red: 1.0, green: 0.78, blue: 0.28, alpha: 1.0)
-        } else {
-            bgColor = NSColor(red: 1.0, green: 0.70, blue: 0.12, alpha: 1.0)
-        }
+        let scale: CGFloat = isPressed ? 0.92 : (isHovered ? 1.07 : 1.0)
+        let strokeColor = isHovered ? Self.hoverColor : Self.baseColor
+        let fillAlpha: CGFloat = isPressed ? 0.22 : (isHovered ? 0.13 : 0.0)
 
         let apply = {
             let cx = self.bounds.midX
@@ -360,7 +358,9 @@ private final class GlowingKeyCTAButton: NSView {
             t = CATransform3DScale(t, scale, scale, 1.0)
             t = CATransform3DTranslate(t, -cx, -cy, 0)
             rootLayer.transform = t
-            rootLayer.backgroundColor = bgColor.cgColor
+            rootLayer.borderColor = strokeColor.cgColor
+            rootLayer.backgroundColor = strokeColor.withAlphaComponent(fillAlpha).cgColor
+            self.iconView.contentTintColor = strokeColor
         }
 
         if animated {
